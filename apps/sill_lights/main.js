@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Sill Lights - keeps the door sill lights and the door handle lights on, for a G05 X5 (BDC_G05) and other cars
+ * Door Lights (id sill_lights) - keeps the door sill lights and the door handle lights on, for a G05 X5 (BDC_G05) and other cars
  * whose body controller drives them on its lamp outputs.
  *
  * Which outputs they are differs by car and equipment, so the app finds them on the car (FIND screen):
@@ -48,9 +48,18 @@ async function background(bg) {
     const car = { state: undefined, parkedSince: 0, speed: null };
     let panicked = false, finding = false, hold = null;
 
+    // "When the car is switched off: switch them off": the switches go off when the car is locked and left, and at
+    // the head unit's start (the car woken up: it may have slept before the app saw it locked)
+    const switchOff = (why) => {
+        if (settings.get('stayOn') !== 'off') return;
+        GROUPS.forEach(([k]) => {
+            if (settings.get(k) === true) { settings.set(k, false, 'app'); log.info('sill lights: ' + k + ' switched off (' + why + ')'); }
+        });
+    };
+    switchOff('head unit start');
     watchCondition(signals, log, (n) => {
         car.state = n;
-        if (isParked(n)) { if (!car.parkedSince) car.parkedSince = Date.now(); } else car.parkedSince = 0;
+        if (isParked(n)) { if (!car.parkedSince) car.parkedSince = Date.now(); switchOff('car locked and left'); } else car.parkedSince = 0;
         log.info('sill lights: car state ' + n + (isParked(n) ? ' (locked and left)' : ''));
         if (hold) hold.kick();
     });

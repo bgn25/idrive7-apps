@@ -1,4 +1,4 @@
-# Sill Lights: lumina de la praguri și mânere aprinsă
+# Door Lights: lumina de la praguri și mânere aprinsă
 
 O aplicație iDrive 7 (MGU) pentru G05 X5 (testată în cod pentru BDC_G05, **netestată încă pe mașină**). Două
 comutatoare: **Door sills** și **Door handles**. Când sunt ON, ieșirile de lumină respective ale BDC-ului

@@ -1,11 +1,10 @@
 {
   "id": "sill_lights",
-  "title": "Sill Lights",
-  "description": "Keeps the door sill lights and the door handle lights on (G05 X5 and other BDC_G05 cars): finds which lamp outputs of the body controller they are, then holds them on, renewed every second, until switched off. Given back while the car is locked and left. EXPERIMENTAL",
-  "version": "0.1.4",
+  "title": "Door Lights",
+  "description": "Door Lights: keeps the door sill lights and the door handle lights on (G05 X5 and other BDC_G05 cars): finds which lamp outputs of the body controller they are, then holds them on, renewed every second, until switched off. Given back while the car is locked and left. EXPERIMENTAL",
+  "version": "0.1.6",
   "vendor": "custom",
   "loggingId": "OAB1",
-  "iconGlyph": "SIL",
   "mguHmi": [
     "ID7"
   ],
@@ -38,7 +37,7 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Sill Lights",
+      "title": "Door Lights",
       "buttons": [
         [
           "BTN_PAGE",
@@ -88,13 +87,31 @@
       "key": "sills",
       "label": "Door sill lights",
       "type": "bool",
-      "default": false
+      "default": false,
+      "hidden": true
     },
     {
       "key": "handles",
       "label": "Door handle lights",
       "type": "bool",
-      "default": false
+      "default": false,
+      "hidden": true
+    },
+    {
+      "key": "stayOn",
+      "label": "When the car is switched off",
+      "type": "choice",
+      "default": "always",
+      "options": [
+        [
+          "always",
+          "Keep them on (until I switch them off)"
+        ],
+        [
+          "off",
+          "Switch them off (I switch them on myself next time)"
+        ]
+      ]
     },
     {
       "key": "when",
