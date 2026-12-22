@@ -161,10 +161,11 @@ mgu.run({
                 const r = await hold.scanFunctions(n, (p) => { find.scanning = { n, fn: p.fn }; });
                 find.scanning = null;
                 if (!r.ok) { find.result = r.why; return; }
-                const f = FN_BASE + r.fn;
-                if (find.list.indexOf(f) < 0) find.list.push(f);
-                find.sel = find.list.indexOf(f);
-                find.result = nameOf(f) + ' lights output ' + r.lit.join(', ') + '. Test it, then Use for.';
+                const fs = r.found.map((x) => FN_BASE + x.fn);
+                fs.forEach((f) => { if (find.list.indexOf(f) < 0) find.list.push(f); });
+                find.sel = find.list.indexOf(fs[0]);
+                find.result = (fs.length > 1 ? 'Functions ' + r.found.map((x) => hex([x.fn])).join(', ') + ' light' : nameOf(fs[0]) + ' lights')
+                    + ' output ' + n + '. Use for the same light: the one the car allows is held.';
             },
             assign: () => {
                 const n = current(), g = groupOf(n), L = learned();
@@ -197,7 +198,7 @@ mgu.run({
 
         const stateText = () => {
             const why = pause();
-            if (hold.state === 'holding') return ['ON: held for ' + Math.round((Date.now() - hold.heldSince) / 1000) + ' s', 'ok'];
+            if (hold.state === 'holding') return ['ON: held for ' + Math.round((Date.now() - hold.heldSince) / 1000) + ' s' + (hold.note ? '  ·  ' + hold.note : ''), 'ok'];
             if (hold.state === 'waiting') return [hold.note, 'warn'];
             if (hold.state === 'error') return [hold.note, 'crit'];
             if (why && why !== 'finding lights' && (settings.get('sills') || settings.get('handles'))) return ['Paused: ' + why, 'dim'];
@@ -210,7 +211,7 @@ mgu.run({
             const cards = GROUPS.map(([k, label]) => {
                 const on = settings.get(k) === true, outs = listOf(L[k]);
                 const bad = outs.filter((n) => hold.bad.has(n)), held = outs.filter((n) => hold.held.has(n));
-                const lit = on && outs.length > 0 && held.length === outs.length;
+                const lit = on && held.length > 0;
                 view[k] = lit;
                 return { k, label, on, outs, bad, lit };
             });

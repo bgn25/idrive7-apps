@@ -259,7 +259,9 @@ class LampHold extends EventEmitter {
                     }
                 }
             }
+            // with several ways to one light (functions for standing and for driving), one held is enough
             if (this.held.size === want.length) this._say('holding', '');
+            else if (this.held.size) this._say('holding', 'some refused for now (' + refused + ')');
             else this._say('waiting', 'refused for now (' + refused + '), trying again');
             const wait = (this.held.size ? RENEW_MS : RETRY_MS) - (this.now() - t0);
             if (wait > 0) await this._nap(wait);
@@ -303,8 +305,8 @@ class LampHold extends EventEmitter {
     }
 
     /**
-     * Every light function of FN_SCAN on for at most FN_SCAN_TIME, one at a time, the outputs read after each: which
-     * function lights output n. Stops at the first that does. Each function's answer and what it lit are logged.
+     * Every light function of FN_SCAN on for at most FN_SCAN_TIME, one at a time, the outputs read after each: every
+     * function that lights output n (found, in order; fn and lit: the first). Each function's answer and what it lit are logged.
      * -> { ok, fn, lit, tried, why }   (the car's lights flash meanwhile: parked only, the caller checks)
      */
     scanFunctions(n, onProgress) {
@@ -313,6 +315,7 @@ class LampHold extends EventEmitter {
             if (!base) return { ok: false, why: 'the body controller did not answer the lamp status' };
             if (!(await this._session(true))) return { ok: false, why: 'diagnostic session refused' };
             let tried = 0, taken = 0;
+            const found = [];
             try {
                 for (let fn = FN_SCAN[0]; fn <= FN_SCAN[1] && !this._quit; fn++) {
                     if (onProgress) onProgress({ fn, taken });
@@ -329,11 +332,12 @@ class LampHold extends EventEmitter {
                     if (s) for (let i = 1; i < s.length && i < base.length; i++) if (!base[i] && s[i]) lit.push(i);
                     await this._fnOn(fn, 0);
                     this.log.info('lamps: function ' + hex([fn]) + ' taken, lit: ' + (lit.join(', ') || 'no output'));
-                    if (lit.indexOf(n) >= 0) return { ok: true, fn, lit, tried };
+                    if (lit.indexOf(n) >= 0) found.push({ fn, lit });
                     await this.sleep(250);
                 }
             } finally { await this._session(false); }
-            return { ok: false, tried, why: 'no light function lit output ' + n + ' (' + taken + ' of ' + tried + ' taken)' };
+            if (found.length) return { ok: true, fn: found[0].fn, lit: found[0].lit, found, tried };
+            return { ok: false, tried, found, why: 'no light function lit output ' + n + ' (' + taken + ' of ' + tried + ' taken)' };
         });
     }
 
