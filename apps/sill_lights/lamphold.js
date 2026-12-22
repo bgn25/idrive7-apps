@@ -47,8 +47,15 @@ const LAYOUTS = [
     { name: '03 el 64', on: (e) => [0x03, e, 0x64], back: (e) => [0x00, e, 0x00] },
     { name: '03 el FF', on: (e) => [0x03, e, 0xFF], back: (e) => [0x00, e, 0x00] },
 ];
-// the element numbering tried by variants(): as the status, then one lower, then one higher
-const OFFSETS = [0, -1, 1];
+// The body controller's light functions (strobe.js): 2E D542 00 <function> <time in 10 ms, 2 bytes> switches one of
+// the car's own light functions on, and the body controller ends it by itself after the time (time 0: at once). An
+// output the lamp control refuses may still be lit by its function. Held functions are numbered FN_BASE + function.
+const FN = [0xD5, 0x42];
+const FN_BASE = 1000;
+const FN_HOLD = 300;             // 3 s, renewed every RENEW_MS: dark within 3 s if the app goes
+const FN_SCAN = [1, 0x7F];       // the functions scanned
+const FN_SCAN_TIME = 100;        // 1 s lit at most per function while scanning
+const isFn = (n) => n >= FN_BASE;
 const RENEW_MS = 1000;
 const RETRY_MS = 2000;
 const IDLE_MS = 250;
@@ -75,6 +82,7 @@ class LampHold extends EventEmitter {
         this.layout = Number.isInteger(s.layout) && LAYOUTS[s.layout] ? s.layout : 0;
         this.layoutSure = Number.isInteger(s.layout) && !!LAYOUTS[s.layout];
         this.offset = Number.isInteger(s.offset) ? s.offset : 0;
+        this.map = s.map && typeof s.map === 'object' ? Object.assign({}, s.map) : {};
         this.state = 'off'; this.note = ''; this.count = 0;
         this.held = new Set(); this.bad = new Map(); this._fails = new Map();
         this.session = false; this.heldSince = 0;
@@ -134,11 +142,13 @@ class LampHold extends EventEmitter {
      * the next layout, at once.
      */
     async _on(n) {
-        const ctl = KINDS[this.kind].control, el = n + this.offset;
+        if (isFn(n)) return this._fnOn(n - FN_BASE, FN_HOLD);
+        const ctl = KINDS[this.kind].control, own = !!this.map[n];
         for (;;) {
-            const r = await this._ask(0x2F, ctl.concat(LAYOUTS[this.layout].on(el)));
+            const cmd = this._cmd(n);
+            const r = await this._ask(0x2F, ctl.concat(LAYOUTS[cmd.layout].on(cmd.el)));
             if (r && r[0] === 0x6F) {
-                if (!this.layoutSure) {
+                if (!own && !this.layoutSure) {
                     this.layoutSure = true;
                     this.store.save({ layout: this.layout });
                     this.log.info('lamps: layout ' + LAYOUTS[this.layout].name + ' taken');
@@ -147,7 +157,7 @@ class LampHold extends EventEmitter {
             }
             if (!r) return 'transient:' + (this.failed || 'no answer');
             const c = r[2];
-            if (c === 0x13 && !this.layoutSure && this.layout + 1 < LAYOUTS.length) {
+            if (c === 0x13 && !own && !this.layoutSure && this.layout + 1 < LAYOUTS.length) {
                 this.log.info('lamps: layout ' + LAYOUTS[this.layout].name + ' refused (bad length), trying the next');
                 this.layout++;
                 continue;
@@ -158,9 +168,20 @@ class LampHold extends EventEmitter {
         }
     }
 
+    /** Light function fn on for ticks x 10 ms (0: off). -> true | 'transient:<why>' | 'hard:<why>' */
+    async _fnOn(fn, ticks) {
+        const r = await this._ask(0x2E, FN.concat([0x00, fn & 0xFF, (ticks >> 8) & 0xFF, ticks & 0xFF]));
+        if (r && r[0] === 0x6E) return true;
+        if (!r) return 'transient:' + (this.failed || 'no answer');
+        const c = r[2];
+        if (c === 0x7E || c === 0x7F) this.session = false;
+        return (TRANSIENT.indexOf(c) >= 0 ? 'transient:' : 'hard:') + nrcText(c);
+    }
+
     async _back(n) {
-        const ctl = KINDS[this.kind].control, el = n + this.offset;
-        await this._ask(0x2F, ctl.concat(LAYOUTS[this.layout].back(el)));
+        if (isFn(n)) { await this._fnOn(n - FN_BASE, 0); this.held.delete(n); return; }
+        const c = this._cmd(n);
+        await this._ask(0x2F, KINDS[this.kind].control.concat(LAYOUTS[c.layout].back(c.el)));
         this.held.delete(n);
     }
 
@@ -252,13 +273,26 @@ class LampHold extends EventEmitter {
         return this._exclusive(async () => {
             const base = await this.readStatus();
             if (!base) return { ok: false, why: 'the body controller did not answer the lamp status', seen: [] };
+            const fnRead = async () => { const r = await this._ask(0x22, FN, 3000); return r && r[0] === 0x62 ? r.slice(3) : null; };
+            const fnBase = await fnRead(), fnSeen = new Set();
+            this.log.info('lamps: watch: outputs ' + hex(base) + (fnBase ? ' | D542 ' + hex(fnBase) : ' | D542 not answered'));
+            let polls = 0;
             const seen = new Map(), t0 = this.now();
             while (this.now() - t0 < ms && !this._quit) {
                 await this.sleep(600);
                 const s = await this.readStatus();
                 if (!s) continue;
                 for (let i = 1; i < s.length && i < base.length; i++) {
-                    if (!base[i] && s[i]) seen.set(i, (seen.get(i) || 0) + 1);
+                    if (!base[i] && s[i]) {
+                        if (!seen.has(i)) this.log.info('lamps: watch: output ' + i + ' on');
+                        seen.set(i, (seen.get(i) || 0) + 1);
+                    }
+                }
+                if (fnBase && (++polls % 3 === 0)) {
+                    const f = await fnRead();
+                    if (f) for (let i = 0; i < f.length && i < fnBase.length; i++) {
+                        if (f[i] !== fnBase[i] && !fnSeen.has(i)) { fnSeen.add(i); this.log.info('lamps: watch: D542 byte ' + i + ' ' + hex([fnBase[i]]) + ' -> ' + hex([f[i]]) + ' (' + hex(f) + ')'); }
+                    }
                 }
                 if (onProgress) onProgress({ left: Math.max(0, ms - (this.now() - t0)), seen: Array.from(seen.keys()), now: s });
             }
@@ -269,73 +303,116 @@ class LampHold extends EventEmitter {
     }
 
     /**
-     * Output n refused (out of range / not supported / bad length) as the status numbers it: every record layout
-     * with every numbering of OFFSETS, one request each; the first the body controller takes is kept (saved).
-     * -> { ok, why }: why counts the refusals, e.g. "refused in every form (out of range x18)". Each is logged.
+     * Every light function of FN_SCAN on for at most FN_SCAN_TIME, one at a time, the outputs read after each: which
+     * function lights output n. Stops at the first that does. Each function's answer and what it lit are logged.
+     * -> { ok, fn, lit, tried, why }   (the car's lights flash meanwhile: parked only, the caller checks)
      */
-    async _variants(n) {
-        const ctl = KINDS[this.kind].control, seen = {};
-        for (let li = 0; li < LAYOUTS.length; li++) {
-            for (const off of OFFSETS) {
-                const el = n + off;
-                if (el < 0 || el > 255) continue;
-                const req = ctl.concat(LAYOUTS[li].on(el));
-                const r = await this._ask(0x2F, req);
-                const what = !r ? 'no answer' : r[0] === 0x6F ? 'taken' : r[0] === 0x7F ? nrcText(r[2]) : hex(r.slice(0, 4));
-                this.log.info('lamps: variant 2F ' + hex(req) + ' -> ' + what);
-                if (r && r[0] === 0x6F) {
-                    this.layout = li; this.layoutSure = true; this.offset = off;
-                    this.store.save({ layout: li, offset: off });
-                    this.log.info('lamps: output ' + n + ' taken as ' + LAYOUTS[li].name + ', element ' + el + ' (offset ' + off + ')');
-                    return { ok: true };
+    scanFunctions(n, onProgress) {
+        return this._exclusive(async () => {
+            const base = await this.readStatus();
+            if (!base) return { ok: false, why: 'the body controller did not answer the lamp status' };
+            if (!(await this._session(true))) return { ok: false, why: 'diagnostic session refused' };
+            let tried = 0, taken = 0;
+            try {
+                for (let fn = FN_SCAN[0]; fn <= FN_SCAN[1] && !this._quit; fn++) {
+                    if (onProgress) onProgress({ fn, taken });
+                    const r = await this._fnOn(fn, FN_SCAN_TIME);
+                    tried++;
+                    if (r !== true) {
+                        this.log.info('lamps: function ' + hex([fn]) + ': ' + r.slice(r.indexOf(':') + 1));
+                        if (/not in this session/.test(r)) await this._session(true);
+                        continue;
+                    }
+                    taken++;
+                    await this.sleep(350);
+                    const s = await this.readStatus(), lit = [];
+                    if (s) for (let i = 1; i < s.length && i < base.length; i++) if (!base[i] && s[i]) lit.push(i);
+                    await this._fnOn(fn, 0);
+                    this.log.info('lamps: function ' + hex([fn]) + ' taken, lit: ' + (lit.join(', ') || 'no output'));
+                    if (lit.indexOf(n) >= 0) return { ok: true, fn, lit, tried };
+                    await this.sleep(250);
                 }
-                seen[what] = (seen[what] || 0) + 1;
-                if (r && r[0] === 0x7F && (r[2] === 0x7E || r[2] === 0x7F)) await this._session(true);
-            }
-        }
-        return { ok: false, why: 'refused in every form (' + Object.keys(seen).map((k) => k + ' x' + seen[k]).join(', ') + ')' };
+            } finally { await this._session(false); }
+            return { ok: false, tried, why: 'no light function lit output ' + n + ' (' + taken + ' of ' + tried + ' taken)' };
+        });
     }
 
-    /** Output n on for ms, then given back: { ok, lit, why }. Corrects the numbering offset when a neighbour lit. */
+    /** Light function fn on for ms (the car times it), then off: { ok, why }. */
+    testFunction(fn, ms) {
+        return this._exclusive(async () => {
+            if (!this.kind && !(await this.find())) return { ok: false, why: 'the body controller did not answer the lamp status' };
+            if (!(await this._session(true))) return { ok: false, why: 'diagnostic session refused' };
+            try {
+                const r = await this._fnOn(fn, Math.round(ms / 10));
+                if (r !== true) return { ok: false, why: r.slice(r.indexOf(':') + 1) };
+                await this.sleep(ms);
+                return { ok: true };
+            } finally { await this._fnOn(fn, 0); await this._session(false); }
+        });
+    }
+
+    /** The request that lights output n: its own (found by test(), saved), else the shared layout and numbering. */
+    _cmd(n) {
+        const m = this.map[n];
+        if (m && LAYOUTS[m.layout]) return { el: m.el, layout: m.layout };
+        return { el: n + this.offset, layout: this.layout };
+    }
+
+    /**
+     * Output n on for ms, then given back: { ok, lit, req, why }. Every request form is tried (LAYOUTS, element n,
+     * n - 1, n + 1; output n's own saved one first) until the status read shows output n itself lit: a request taken
+     * that lights another output (a neighbour) is given back at once and the next one tried. The one that works is
+     * saved for output n. Needs output n dark first (the read could not tell otherwise).
+     */
     test(n, ms) {
         return this._exclusive(async () => {
-            const before = await this.readStatus();
-            if (!before) return { ok: false, lit: [], why: 'the body controller did not answer the lamp status' };
+            const base = await this.readStatus();
+            if (!base) return { ok: false, lit: [], why: 'the body controller did not answer the lamp status' };
+            if (base[n]) return { ok: false, lit: [], why: 'output ' + n + ' is lit now: close the doors, wait until it is dark' };
             if (!(await this._session(true))) return { ok: false, lit: [], why: 'diagnostic session refused' };
-            let lit = [], el = n + this.offset;
+            const ctl = KINDS[this.kind].control, seen = {}, tries = [], key = (t) => t.layout + ':' + t.el;
+            const add = (t) => { if (t.el >= 0 && t.el <= 255 && !tries.some((x) => key(x) === key(t))) tries.push(t); };
+            if (this.map[n]) add(this.map[n]);
+            for (let li = 0; li < LAYOUTS.length; li++) for (const off of [this.offset, -1, 0, 1]) add({ layout: li, el: n + off });
+            let found = null;
             try {
-                let r = await this._on(n);
-                if (r !== true && /out of range|not supported|bad length/.test(r)) {
-                    const v = await this._variants(n);
-                    r = v.ok ? true : 'hard:' + v.why;
-                    el = n + this.offset;
+                for (const t of tries) {
+                    const req = ctl.concat(LAYOUTS[t.layout].on(t.el));
+                    const r = await this._ask(0x2F, req);
+                    let what = !r ? 'no answer' : r[0] === 0x6F ? 'taken' : r[0] === 0x7F ? nrcText(r[2]) : hex(r.slice(0, 4));
+                    if (r && r[0] === 0x6F) {
+                        await this.sleep(300);
+                        const s = await this.readStatus(), lit = [];
+                        if (s) for (let i = 1; i < s.length && i < base.length; i++) if (!base[i] && s[i]) lit.push(i);
+                        if (lit.indexOf(n) >= 0) {
+                            found = { t, lit, req };
+                            this.log.info('lamps: output ' + n + ': 2F ' + hex(req) + ' lights it (status on: ' + lit.join(', ') + ')');
+                            break;
+                        }
+                        what = 'taken, lit ' + (lit.join(', ') || 'nothing');
+                        await this._ask(0x2F, ctl.concat(LAYOUTS[t.layout].back(t.el)));
+                        await this.sleep(200);
+                    }
+                    this.log.info('lamps: output ' + n + ': 2F ' + hex(req) + ' -> ' + what);
+                    const k = what.indexOf('taken') === 0 ? 'lit another output' : what;
+                    seen[k] = (seen[k] || 0) + 1;
+                    if (r && r[0] === 0x7F && (r[2] === 0x7E || r[2] === 0x7F)) await this._session(true);
                 }
-                if (r !== true) return { ok: false, lit: [], why: r.slice(r.indexOf(':') + 1) };
-                await this.sleep(300);
-                const after = await this.readStatus();
-                if (after) for (let i = 1; i < after.length && i < before.length; i++) if (!before[i] && after[i]) lit.push(i);
-                if (lit.indexOf(n) < 0 && lit.length === 1 && Math.abs(lit[0] - n) === 1) {
-                    this.offset = el - lit[0];
-                    this.store.save({ offset: this.offset });
-                    this.log.info('lamps: element ' + el + ' lit output ' + lit[0] + ': numbering offset now ' + this.offset);
-                    await this._ask(0x2F, KINDS[this.kind].control.concat(LAYOUTS[this.layout].back(el)));
-                    const again = await this._on(n);
-                    if (again !== true) return { ok: false, lit, why: again.slice(again.indexOf(':') + 1) };
-                }
-                el = n + this.offset;
+                if (!found) return { ok: false, lit: [], why: 'refused in every form (' + Object.keys(seen).map((k) => k + ' x' + seen[k]).join(', ') + ')' };
+                this.map[n] = found.t;
+                this.store.save({ map: Object.assign({}, this.map) });
                 const t0 = this.now();
                 while (this.now() - t0 < ms && !this._quit) {
                     await this.sleep(RENEW_MS);
-                    await this._on(n);
+                    await this._ask(0x2F, found.req);
                 }
-                this.log.info('lamps: test of output ' + n + ', lit: ' + (lit.join(', ') || 'nothing in the status'));
-                return { ok: true, lit };
+                return { ok: true, lit: found.lit, req: '2F ' + hex(found.req) };
             } finally {
-                await this._ask(0x2F, KINDS[this.kind].control.concat(LAYOUTS[this.layout].back(el)));
+                if (found) await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].back(found.t.el)));
                 await this._session(false);
             }
         });
     }
 }
 
-module.exports = { LampHold, KINDS, LAYOUTS, RENEW_MS, RETRY_MS, HARD_FAILS, hex };
+module.exports = { LampHold, KINDS, LAYOUTS, FN_BASE, isFn, RENEW_MS, RETRY_MS, HARD_FAILS, hex };
