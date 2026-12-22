@@ -39,6 +39,8 @@ const NOT_ON = {
     hudShowOil: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
     hudShowWater: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
     hudShowGearbox: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
+    // the readouts in their own place (#325): only the layouts with a readouts row of their own
+    hudRoApart: { layouts: ['minimal', 'wings', 'arc', 'ramp', 'dial', 'pill'], why: 'no readouts row of their own' },
     hudShowOutside: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
     hudShowKnock: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
     hudShowLimit: { layouts: ['minimal', 'wings'], why: 'no readouts row' },
@@ -105,12 +107,14 @@ const ctxOf = (key) => (ALONE[key] ? Object.assign({}, NONE, ALONE[key]) : {});
 // test_redline_running.js); hudTyresSeen: found by the app
 const SKIP = ['hudHybridSeen', 'hudTyresSeen', 'hudTyreWidget', 'hudTyreCar', 'hudTyreTarget', 'hudTyreTemp', 'hudAll', 'hudKnockWarn', 'hudLaunch', 'hudComfortMode', 'hudHybridMode', 'hud', 'hudSize', 'hudX', 'hudY', 'hudFps', 'hudReadoutRate', 'hudLead', 'hudHandBack', 'hudComfort', 'hudStyle',
     // the directions: their own layer (test_redline_hud_nav.js), not the tach's picture
-    'hudNav', 'hudNavX', 'hudNavY',
+    'hudNav', 'hudNavX', 'hudNavY', 'hudNavSize',
     // the indicators strip: its own layer (test_redline_hud.js); the map app's turn: whether the tach shows at all;
     // the hybrid's setup: only with hudHybridSeen (test_redline_hud.js, the hybrid and the map)
     'hudIndicators', 'hudWithMap', 'hudLayoutPick',
+    // M MODE controls whether the layers exist (test_redline_m_mode.js).
+    'hudMEnabled', 'hudMMode', 'hudMSetup',
     // the indicators strip's look: its own layer too (test_redline_hud.js)
-    'hudIndColour', 'hudIndIdle', 'hudIndGap', 'hudIndSize', 'hudIndX', 'hudIndY', 'hudIndMiddle', 'hudClockUnit', 'hudIndClockColour'];
+    'hudIndColour', 'hudIndIdle', 'hudIndGap', 'hudIndSize', 'hudIndX', 'hudIndY', 'hudIndMiddle', 'hudClockUnit', 'hudIndClockColour', 'hudIndShift', 'hudIndBlind', 'hudBlindSeen', 'hudRoSize', 'hudRoX', 'hudRoY'];
 const variants = [];
 spec.settings.filter((s) => s.key && (/^hud/.test(s.key) || s.key === 'lights') && SKIP.indexOf(s.key) < 0).forEach((s) => {
     if (s.type === 'bool') variants.push([s.key, !s.default]);
