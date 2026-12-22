@@ -84,6 +84,9 @@ mgu.run({
         const { ui, settings, log } = ctx;
         const B = ctx.background || await background(ctx);
         const { hold, learned, save, pause } = B;
+        // one screen, two tabs (the kit's renderer draws one screen per app: tabs, not a second state)
+        const TABS = ['Lights', 'Find lights'];
+        let page = 0;
         const find = { list: [], sel: 0, watching: false, left: 0, seenNow: [], testing: null, result: '', outputs: 0 };
 
         const groupOf = (n) => { const L = learned(); return GROUPS.map(([k]) => k).find((k) => listOf(L[k]).indexOf(n) >= 0) || null; };
@@ -95,100 +98,122 @@ mgu.run({
         };
         const current = () => { const c = candidates(); return c[Math.max(0, Math.min(c.length - 1, find.sel))]; };
 
-        ui.onClick('BTN_SILLS', () => settings.set('sills', settings.get('sills') !== true, 'user'));
-        ui.onClick('BTN_HANDLES', () => settings.set('handles', settings.get('handles') !== true, 'user'));
-        ui.onClick('BTN_FIND', () => { B.setFinding(true); return ui.open('FIND'); });
-        ui.onClick('BTN_DONE', () => { B.setFinding(false); return ui.open('MAIN'); });
-        ui.onVisible((name, v) => { if (name === 'FIND' && !v && !find.watching && !find.testing) B.setFinding(false); });
-
-        ui.onClick('BTN_WATCH', async () => {
-            if (find.watching || find.testing) return;
-            find.watching = true; find.result = ''; find.seenNow = [];
-            const r = await hold.watch(WATCH_MS, (p) => { find.left = p.left; find.seenNow = p.seen; find.outputs = p.now.length - 1; });
-            find.watching = false;
-            if (!r.ok) { find.result = r.why; return; }
-            find.outputs = r.outputs || find.outputs;
-            find.list = r.seen.map((x) => x.n);
-            find.sel = 0;
-            find.result = find.list.length ? find.list.length + ' output(s) switched on. Test each one.'
-                : 'Nothing switched on. Try again, or step through every output with Next.';
-        });
-        ui.onClick('BTN_PREV', () => { const c = candidates(); find.sel = (find.sel - 1 + c.length) % c.length; find.result = ''; });
-        ui.onClick('BTN_NEXT', () => { const c = candidates(); find.sel = (find.sel + 1) % c.length; find.result = ''; });
-        ui.onClick('BTN_TEST', async () => {
-            if (find.watching || find.testing) return;
-            const n = current();
-            find.testing = n; find.result = '';
-            const r = await hold.test(n, TEST_MS);
-            find.testing = null;
-            find.result = r.ok ? 'Output ' + n + ' was on for 4 s' + (r.lit.length ? ' (status: ' + r.lit.join(', ') + ' on).' : '.') + ' Which light was it?'
-                : 'Output ' + n + ' refused: ' + r.why;
-        });
-        ui.onClick('BTN_ASSIGN', () => {
-            const n = current(), g = groupOf(n), L = learned();
-            const next = g === null ? 'sills' : g === 'sills' ? 'handles' : null;
-            const patch = {};
-            GROUPS.forEach(([k]) => { patch[k] = listOf(L[k]).filter((x) => x !== n); });
-            if (next) patch[next] = patch[next].concat([n]).sort((a, b) => a - b);
-            save(patch);
-            log.info('sill lights: output ' + n + ' -> ' + (next || 'neither'));
-        });
+        // holding pauses while the Find lights tab is open (the transport is the finder's)
+        const go = (i) => { page = ((i % TABS.length) + TABS.length) % TABS.length; B.setFinding(page === 1); };
+        const acts = {
+            sills: () => settings.set('sills', settings.get('sills') !== true, 'user'),
+            handles: () => settings.set('handles', settings.get('handles') !== true, 'user'),
+            watch: async () => {
+                if (find.watching || find.testing) return;
+                if (page !== 1) go(1);
+                find.watching = true; find.result = ''; find.seenNow = [];
+                const r = await hold.watch(WATCH_MS, (p) => { find.left = p.left; find.seenNow = p.seen; find.outputs = p.now.length - 1; });
+                find.watching = false;
+                if (!r.ok) { find.result = r.why; return; }
+                find.outputs = r.outputs || find.outputs;
+                find.list = r.seen.map((x) => x.n);
+                find.sel = 0;
+                find.result = find.list.length ? find.list.length + ' output(s) switched on. Test each one.'
+                    : 'Nothing switched on. Try again, or step through every output.';
+            },
+            prev: () => { const c = candidates(); find.sel = (find.sel - 1 + c.length) % c.length; find.result = ''; },
+            next: () => { const c = candidates(); find.sel = (find.sel + 1) % c.length; find.result = ''; },
+            test: async () => {
+                if (find.watching || find.testing) return;
+                if (page !== 1) go(1);
+                const n = current();
+                find.testing = n; find.result = '';
+                const r = await hold.test(n, TEST_MS);
+                find.testing = null;
+                find.result = r.ok ? 'Output ' + n + ' was on for 4 s' + (r.lit.length ? ' (status: ' + r.lit.join(', ') + ' on).' : '.') + ' Which light was it?'
+                    : 'Output ' + n + ' refused: ' + r.why;
+            },
+            assign: () => {
+                const n = current(), g = groupOf(n), L = learned();
+                const next = g === null ? 'sills' : g === 'sills' ? 'handles' : null;
+                const patch = {};
+                GROUPS.forEach(([k]) => { patch[k] = listOf(L[k]).filter((x) => x !== n); });
+                if (next) patch[next] = patch[next].concat([n]).sort((a, b) => a - b);
+                save(patch);
+                log.info('sill lights: output ' + n + ' -> ' + (next || 'neither'));
+            },
+        };
+        ui.onClick('BTN_PAGE', () => go(page + 1));
+        ctx.onTab((i) => { if (i >= 0 && i < TABS.length) go(i); });
+        ui.onClick('BTN_SILLS', acts.sills);
+        ui.onClick('BTN_HANDLES', acts.handles);
+        ui.onClick('BTN_WATCH', acts.watch);
+        ui.onClick('BTN_PREV', acts.prev);
+        ui.onClick('BTN_NEXT', acts.next);
+        ui.onClick('BTN_TEST', acts.test);
+        ui.onClick('BTN_ASSIGN', acts.assign);
+        // where the kit runs the screen, the buttons are drawn on the page (G.button); the HMI bar keeps Next page and Settings
+        ['BTN_SILLS', 'BTN_HANDLES', 'BTN_WATCH', 'BTN_PREV', 'BTN_NEXT', 'BTN_TEST', 'BTN_ASSIGN'].forEach((b) => ctx.hideButton && ctx.hideButton(b));
+        if (ui.onVisible) ui.onVisible((name, v) => { if (name === 'MAIN' && !v && page === 1 && !find.watching && !find.testing) go(0); });
 
         const stateText = () => {
             const why = pause();
             if (hold.state === 'holding') return ['ON: held for ' + Math.round((Date.now() - hold.heldSince) / 1000) + ' s', 'ok'];
             if (hold.state === 'waiting') return [hold.note, 'warn'];
             if (hold.state === 'error') return [hold.note, 'crit'];
-            if (why && (settings.get('sills') || settings.get('handles'))) return ['Paused: ' + why, 'dim'];
+            if (why && why !== 'finding lights' && (settings.get('sills') || settings.get('handles'))) return ['Paused: ' + why, 'dim'];
             return ['Off: the car controls them', 'dim'];
         };
 
-        ctx.loop('MAIN', 4, () => {
-            const t = ctx.theme(), L = learned();
-            const cv = ctx.canvas(W, 520).clear(t.bg);
-            G.frame(cv, t, ['Sill Lights'], 0);
+        const drawLights = (cv, t) => {
+            const L = learned();
             GROUPS.forEach(([k, label], i) => {
-                const x = 40 + i * 770, y = 70, w = 750, h = 300;
+                const x = 40 + i * 770, y = 70, w = 750, h = 310;
                 G.panel(cv, t, x, y, w, h, label);
                 const on = settings.get(k) === true, outs = listOf(L[k]);
-                G.pill(cv, t, x + w / 2 - 120, y + 90, 240, 70, on ? 'ON' : 'OFF', { color: on ? 'ok' : 'dim', size: 36, filled: on ? 0.3 : 0.12 });
-                const held = outs.filter((n) => hold.held.has(n));
-                const bad = outs.filter((n) => hold.bad.has(n));
-                cv.text(outs.length ? 'Output' + (outs.length > 1 ? 's ' : ' ') + outs.join(', ') : 'Not found yet: use Find lights',
-                    x + w / 2, y + 210, 26, outs.length ? t.text : t.warn, { align: 'center', font: 'label' });
+                G.pill(cv, t, x + w / 2 - 110, y + 70, 220, 60, on ? 'ON' : 'OFF', { color: on ? 'ok' : 'dim', size: 32, filled: on ? 0.3 : 0.12 });
+                cv.text(outs.length ? 'Output' + (outs.length > 1 ? 's ' : ' ') + outs.join(', ') : 'Not found yet: open the Find lights tab',
+                    x + w / 2, y + 170, 24, outs.length ? t.text : t.warn, { align: 'center', font: 'label' });
+                const bad = outs.filter((n) => hold.bad.has(n)), held = outs.filter((n) => hold.held.has(n));
                 if (on && outs.length) cv.text(bad.length ? 'Refused: ' + bad.map((n) => n + ' (' + hold.bad.get(n) + ')').join(', ') : held.length + ' of ' + outs.length + ' held',
-                    x + w / 2, y + 255, 22, bad.length ? t.crit : t.dim, { align: 'center', font: 'label' });
+                    x + w / 2, y + 205, 20, bad.length ? t.crit : t.dim, { align: 'center', font: 'label' });
+                G.button(cv, t, x + w / 2 - 150, y + 230, 300, 56, on ? 'Switch off' : 'Switch on', acts[k], on ? { primary: true, key: 'sl_' + k } : { key: 'sl_' + k });
             });
             const [s, c] = stateText();
-            cv.text(s, W / 2, 425, 28, t[c] || t.text, { align: 'center', font: 'bold' });
-            cv.text('Lights held through diagnostics: switch off before using a diagnostic or coding tool.', W / 2, 475, 20, t.dim, { align: 'center', font: 'label' });
-            return ui.image('MAIN_GFX', cv);
-        });
+            cv.text(s, W / 2, 430, 26, t[c] || t.text, { align: 'center', font: 'bold' });
+            cv.text('Lights held through diagnostics: switch off before using a diagnostic or coding tool.', W / 2, 475, 18, t.dim, { align: 'center', font: 'label' });
+        };
 
-        ctx.loop('FIND', 4, () => {
+        const drawFind = (cv, t) => {
+            G.panel(cv, t, 40, 60, 640, 445, 'How');
+            const steps = ['1  Engine on, doors closed, lights dark.', '2  Watch 60 s, then open and close', '    a door, lock and unlock with the key.',
+                '3  Pick an output with < and >,', '    Test 4 s and look at the car.', '4  Use for: sills, handles or neither.', '5  Back to Lights, switch them on.'];
+            steps.forEach((l, i) => cv.text(l, 66, 140 + i * 48, 22, t.text, { font: 'label' }));
+            const X = 700, PW = 860, cx = X + PW / 2;
+            G.panel(cv, t, X, 60, PW, 445, find.list.length ? 'Outputs that switched on' : 'All outputs');
+            const n = current(), g = groupOf(n), busy = find.watching || !!find.testing;
+            if (find.watching) {
+                cv.text('Watching... ' + Math.ceil(find.left / 1000) + ' s', cx, 160, 40, t.accent, { align: 'center', font: 'bold' });
+                cv.text(find.seenNow.length ? 'Switched on: ' + find.seenNow.join(', ') : 'Nothing switched on yet', cx, 215, 24, t.text, { align: 'center', font: 'label' });
+            } else {
+                cv.text('Output ' + n + (KNOWN[n] ? '  (' + KNOWN[n] + ')' : ''), cx, 160, 46, t.text, { align: 'center', font: 'bold' });
+                cv.text((find.sel + 1) + ' of ' + candidates().length + '   ·   ' + (g === 'sills' ? 'Door sills' : g === 'handles' ? 'Door handles' : 'not used'),
+                    cx, 200, 22, g ? t.ok || t.text : t.dim, { align: 'center', font: 'label' });
+                if (find.testing) cv.text('Testing output ' + find.testing + '... look at the car', cx, 245, 24, t.accent, { align: 'center', font: 'bold' });
+                else if (find.result) cv.text(find.result, cx, 245, 20, t.dim, { align: 'center', font: 'label' });
+            }
+            const by = 290, bh = 56;
+            G.button(cv, t, X + 30, by, 230, bh, find.watching ? 'Watching' : 'Watch 60 s', acts.watch, { key: 'sl_watch', primary: !find.list.length, busy });
+            G.button(cv, t, X + 280, by, 90, bh, '<', acts.prev, { key: 'sl_prev', busy: find.watching });
+            G.button(cv, t, X + 390, by, 90, bh, '>', acts.next, { key: 'sl_next', busy: find.watching });
+            G.button(cv, t, X + 500, by, 330, bh, 'Test 4 s', acts.test, { key: 'sl_test', primary: !!find.list.length, busy });
+            G.button(cv, t, X + 30, by + 80, 800, bh, g === null ? 'Use for door sills' : g === 'sills' ? 'Use for door handles instead' : 'Use for neither',
+                acts.assign, { key: 'sl_assign', busy: find.watching });
+            const L = learned();
+            cv.text('Sills: ' + (listOf(L.sills).join(', ') || '-') + '      Handles: ' + (listOf(L.handles).join(', ') || '-'), cx, 485, 22, t.text, { align: 'center', font: 'label' });
+        };
+
+        ctx.loop('MAIN', 4, () => {
             const t = ctx.theme();
             const cv = ctx.canvas(W, 520).clear(t.bg);
-            G.frame(cv, t, ['Find lights'], 0);
-            G.panel(cv, t, 40, 60, 700, 440, 'How');
-            const steps = ['1  Engine on, all doors closed, lights dark.', '2  Watch 60 s, then open and close a door,',
-                '    lock and unlock with the key.', '3  Pick an output (Previous / Next),', '    Test 4 s and look at the car.',
-                '4  Use for... : sills, handles or neither.', '5  Done, and switch them on.'];
-            steps.forEach((l, i) => cv.text(l, 70, 142 + i * 46, 24, t.text, { font: 'label' }));
-            G.panel(cv, t, 770, 60, 790, 440, find.list.length ? 'Outputs that switched on' : 'All outputs');
-            const n = current(), g = groupOf(n);
-            if (find.watching) {
-                cv.text('Watching... ' + Math.ceil(find.left / 1000) + ' s', 1165, 170, 40, t.accent, { align: 'center', font: 'bold' });
-                cv.text(find.seenNow.length ? 'Switched on: ' + find.seenNow.join(', ') : 'Nothing switched on yet', 1165, 230, 26, t.text, { align: 'center', font: 'label' });
-            } else {
-                cv.text('Output ' + n + (KNOWN[n] ? '  (' + KNOWN[n] + ')' : ''), 1165, 170, 52, t.text, { align: 'center', font: 'bold' });
-                cv.text((find.sel + 1) + ' of ' + candidates().length, 1165, 215, 22, t.dim, { align: 'center', font: 'label' });
-                G.pill(cv, t, 1165 - 150, 240, 300, 52, g === 'sills' ? 'Door sills' : g === 'handles' ? 'Door handles' : 'Not used', { color: g ? 'ok' : 'dim', size: 24 });
-                if (find.testing) cv.text('Testing output ' + find.testing + '... look at the car', 1165, 350, 26, t.accent, { align: 'center', font: 'bold' });
-            }
-            if (find.result) cv.text(find.result, 1165, 410, 22, t.dim, { align: 'center', font: 'label' });
-            const L = learned();
-            cv.text('Sills: ' + (listOf(L.sills).join(', ') || '-') + '     Handles: ' + (listOf(L.handles).join(', ') || '-'), 1165, 470, 22, t.text, { align: 'center', font: 'label' });
-            return ui.image('FIND_GFX', cv);
+            G.frame(cv, t, TABS, page, [hold.state === 'holding' && { text: 'ON' }]);
+            if (page === 0) drawLights(cv, t); else drawFind(cv, t);
+            return ui.image('MAIN_GFX', cv);
         });
     },
 });

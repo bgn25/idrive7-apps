@@ -7,16 +7,16 @@ comutatoare: **Door sills** și **Door handles**. Când sunt ON, ieșirile de lu
 ## De ce trebuie „găsite” mai întâi
 
 Pe G87 M2, Seat Lights știe că logo-urile sunt pe ieșirea 45. Pentru G05 nu există o hartă publică a ieșirilor
-pentru praguri și mânere, iar ea depinde și de echipare. De aceea aplicația le găsește pe mașină (ecranul **Find lights**):
+pentru praguri și mânere, iar ea depinde și de echipare. De aceea aplicația le găsește pe mașină (tab-ul **Find lights**):
 
 1. Motorul pornit, toate ușile închise, luminile stinse.
 2. **Watch 60 s**, apoi deschide și închide o ușă, încuie și descuie din cheie. Aplicația citește starea
    ieșirilor BDC (`22 E3B9`) și afișează fiecare ieșire care s-a aprins.
-3. Alege o ieșire (**Previous / Next**) și apasă **Test 4 s**. Ieșirea se aprinde 4 secunde, iar tu te uiți la mașină.
+3. Alege o ieșire cu săgețile ← → și apasă **Test 4 s**. Ieșirea se aprinde 4 secunde, iar tu te uiți la mașină.
 4. **Use for...** o atribuie: praguri → mânere → niciuna.
-5. **Done**, apoi aprinzi **Sills** sau **Handles** pe ecranul principal.
+5. Revii la tab-ul **Lights** și apeși **Switch on** la praguri sau la mânere.
 
-Dacă Watch nu găsește nimic, **Next** trece prin toate ieșirile, una câte una, și le poți testa pe fiecare.
+Dacă Watch nu găsește nimic, săgeata → trece prin toate ieșirile, una câte una, și le poți testa pe fiecare.
 Ieșirile 1–8 sunt farurile față (AL, TFL, SML, FL), deci nu au legătură cu ce cauți.
 
 Atenție: mânerele **interioare** fac parte din iluminarea ambientală (module LIN). Acelea se controlează din
