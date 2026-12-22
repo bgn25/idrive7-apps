@@ -189,23 +189,24 @@ mgu.run({
             return ['Off: the car controls them', 'dim'];
         };
 
+        // big switches: the whole lower part of each tile is the button (easy to hit while seated)
         const drawLights = (cv, t) => {
             const L = learned();
             GROUPS.forEach(([k, label], i) => {
-                const x = 40 + i * 770, y = 70, w = 750, h = 310;
+                const x = 40 + i * 770, y = 60, w = 750, h = 365;
                 G.panel(cv, t, x, y, w, h, label);
                 const on = settings.get(k) === true, outs = listOf(L[k]);
-                G.pill(cv, t, x + w / 2 - 110, y + 70, 220, 60, on ? 'ON' : 'OFF', { color: on ? 'ok' : 'dim', size: 32, filled: on ? 0.3 : 0.12 });
-                cv.text(outs.length ? outs.map(nameOf).join(', ') : 'Not found yet: open the Find lights tab',
-                    x + w / 2, y + 170, 24, outs.length ? t.text : t.warn, { align: 'center', font: 'label' });
                 const bad = outs.filter((n) => hold.bad.has(n)), held = outs.filter((n) => hold.held.has(n));
-                if (on && outs.length) cv.text(bad.length ? 'Refused: ' + bad.map((n) => n + ' (' + hold.bad.get(n) + ')').join(', ') : held.length + ' of ' + outs.length + ' held',
-                    x + w / 2, y + 205, 20, bad.length ? t.crit : t.dim, { align: 'center', font: 'label' });
-                G.button(cv, t, x + w / 2 - 150, y + 230, 300, 56, on ? 'Switch off' : 'Switch on', acts[k], on ? { primary: true, key: 'sl_' + k } : { key: 'sl_' + k });
+                cv.text(on ? 'ON' : 'OFF', x + 40, y + 120, 48, on ? (t.ok || t.text) : t.dim, { font: 'bold' });
+                let detail = outs.length ? outs.map(nameOf).join(', ') : 'Not found yet: Find lights tab';
+                if (on && outs.length) detail += bad.length ? '  ·  refused: ' + bad.map((n) => hold.bad.get(n)).join(', ') : held.length === outs.length ? '  ·  lit' : '  ·  waiting';
+                cv.text(detail, x + w - 40, y + 115, 22, bad.length ? t.crit : outs.length ? t.dim : t.warn, { align: 'right', font: 'label' });
+                G.button(cv, t, x + 40, y + 160, w - 80, 170, on ? 'Switch off' : 'Switch on', acts[k],
+                    on ? { primary: true, key: 'sl_' + k, busy: !outs.length } : { key: 'sl_' + k, busy: !outs.length });
             });
             const [s, c] = stateText();
-            cv.text(s, W / 2, 430, 26, t[c] || t.text, { align: 'center', font: 'bold' });
-            cv.text('Lights held through diagnostics: switch off before using a diagnostic or coding tool.', W / 2, 475, 18, t.dim, { align: 'center', font: 'label' });
+            cv.text(s, W / 2, 470, 24, t[c] || t.text, { align: 'center', font: 'bold' });
+            cv.text('Switch off before a diagnostic or coding tool.', W / 2, 505, 18, t.dim, { align: 'center', font: 'label' });
         };
 
         const drawFind = (cv, t) => {
