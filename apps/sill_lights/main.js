@@ -46,7 +46,7 @@ async function background(bg) {
     diag.quiet = true; diag.busyLog = false;
     const learned = () => Object.assign({}, settings.get('learned') || {});
     const save = (patch) => settings.set('learned', Object.assign(learned(), patch), 'app');
-    const car = { state: undefined, parkedSince: 0, speed: null };
+    const car = { state: undefined, parkedSince: 0, speed: null, reverse: false, reverseLeft: 0 };
     let panicked = false, finding = false, hold = null;
 
     // "When the car is switched off: switch them off": the switches go off when the car is locked and left, and at
@@ -71,6 +71,22 @@ async function background(bg) {
         },
     }, log, { pollMs: 2000 })).catch((e) => log.warn('sill lights: speed: ' + (e && e.message || e)));
 
+    // Lights on in reverse: the selector from the gearbox (stage R) or the selection (R); both, the car sends one
+    const REVERSE_AFTER_MS = 3000;          // still lit this long after R is left (no flicker through R-N-R)
+    const isR = (x) => x === 'R' || x === 2;
+    const setReverse = (r, from) => {
+        if (r === car.reverse) return;
+        car.reverse = r;
+        if (!r) car.reverseLeft = Date.now();
+        log.info('sill lights: reverse ' + (r ? 'in' : 'out') + ' (' + from + ')');
+        if (hold) hold.kick();
+    };
+    Promise.resolve().then(() => signals.watch('de.bmw.infrastructure.VehicleInformation', '1', {
+        statusGearboxDrive: (v) => { const st = v && v.statusActualStageDrive; if (st !== undefined && st !== null) setReverse(isR(st), 'gearbox'); },
+        DataPowerTrain2: (v) => { const x = v && v.statusGearSelectionDrive; if (x !== undefined && x !== null && x !== '') setReverse(isR(x), 'selection'); },
+    }, log)).catch((e) => log.warn('sill lights: gear: ' + (e && e.message || e)));
+    const reversing = () => settings.get('reverse') === true && (car.reverse || (car.reverseLeft && Date.now() - car.reverseLeft < REVERSE_AFTER_MS));
+
     /** Why nothing is held now (null: hold what is switched on). */
     const pause = () => {
         if (panicked) return 'Stop all';
@@ -82,9 +98,14 @@ async function background(bg) {
         return null;
     };
     const want = () => {
-        if (pause()) return [];
         const L = learned();
         let out = [];
+        // in reverse (setting): the sills' carpet and the handles, whatever the switches say
+        if (!panicked && !finding && reversing()) {
+            GROUPS.forEach(([k]) => { out = out.concat(listOf(L[k])); });
+            return out;
+        }
+        if (pause()) return [];
         GROUPS.forEach(([k]) => { if (settings.get(k) === true) out = out.concat(listOf(L[k])); });
         return out;
     };
@@ -93,7 +114,7 @@ async function background(bg) {
     hold.start();
     settings.onChange(() => hold.kick());
     if (bg.onPanic) bg.onPanic((on) => { panicked = on; hold.kick(); });
-    return { hold, car, learned, save, pause, setFinding: (on) => { finding = on; hold.kick(); } };
+    return { hold, car, learned, save, pause, reversing, setFinding: (on) => { finding = on; hold.kick(); } };
 }
 
 mgu.run({
@@ -198,6 +219,7 @@ mgu.run({
 
         const stateText = () => {
             const why = pause();
+            if (hold.state === 'holding' && B.reversing && B.reversing()) return ['Reverse: lights on', 'ok'];
             if (hold.state === 'holding') return ['ON: held for ' + Math.round((Date.now() - hold.heldSince) / 1000) + ' s' + (hold.note ? '  ·  ' + hold.note : ''), 'ok'];
             if (hold.state === 'waiting') return [hold.note, 'warn'];
             if (hold.state === 'error') return [hold.note, 'crit'];
@@ -209,11 +231,11 @@ mgu.run({
         const drawLights = (cv, t) => {
             const L = learned(), view = {};
             const cards = GROUPS.map(([k, label]) => {
-                const on = settings.get(k) === true, outs = listOf(L[k]);
+                const on = settings.get(k) === true, rev = !!(B.reversing && B.reversing()), outs = listOf(L[k]);
                 const bad = outs.filter((n) => hold.bad.has(n)), held = outs.filter((n) => hold.held.has(n));
-                const lit = on && held.length > 0;
+                const lit = (on || rev) && held.length > 0;
                 view[k] = lit;
-                return { k, label, on, outs, bad, lit };
+                return { k, label, on, rev, outs, bad, lit };
             });
             const anyLit = view.sills || view.handles;
             cv.card(40, 50, W - 80, 300, 20, [[0, '#161a22'], [1, '#0c0e12']]);
@@ -224,7 +246,7 @@ mgu.run({
                 cv.text(c.label, x + 6, 386, 26, t.text, { font: 'bold' });
                 const tw = cv.textWidth(c.label, 26, { font: 'bold' });
                 if (!c.outs.length) cv.text('not found yet: Find lights tab', x + 6 + tw + 16, 385, 18, t.warn, { font: 'label' });
-                const st = !c.on ? ['OFF', t.dim] : c.bad.length ? ['REFUSED', t.crit] : c.lit ? ['ON', ART.WARM] : ['WAITING', t.warn || ART.WARM];
+                const st = !c.on && !c.rev ? ['OFF', t.dim] : c.rev && c.lit && !c.on ? ['R', ART.WARM] : c.bad.length ? ['REFUSED', t.crit] : c.lit ? ['ON', ART.WARM] : ['WAITING', t.warn || ART.WARM];
                 cv.text(st[0], x + w - 6, 386, 24, st[1], { align: 'right', font: 'bold' });
                 if (c.lit) {
                     const dx = x + w - 18 - cv.textWidth(st[0], 24, { font: 'bold' });

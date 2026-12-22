@@ -2,7 +2,7 @@
   "id": "sill_lights",
   "title": "Door Lights",
   "description": "Door Lights: keeps the door sill lights and the door handle lights on (G05 X5 and other BDC_G05 cars): finds which lamp outputs of the body controller they are, then holds them on, renewed every second, until switched off. Given back while the car is locked and left. EXPERIMENTAL",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "vendor": "custom",
   "loggingId": "OAB1",
   "mguHmi": [
@@ -31,6 +31,11 @@
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the speed limit setting",
       "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "the gear selector: lights on in reverse",
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
     }
   },
   "screens": [
@@ -96,6 +101,12 @@
       "type": "bool",
       "default": false,
       "hidden": true
+    },
+    {
+      "key": "reverse",
+      "label": "Lights on in reverse",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "stayOn",
