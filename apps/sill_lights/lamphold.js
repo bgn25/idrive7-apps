@@ -43,7 +43,12 @@ const LAYOUTS = [
     { name: '03 00 el 01', on: (e) => [0x03, 0x00, e, 0x01], back: (e) => [0x00, 0x00, e, 0x00] },
     { name: '03 el 01 00', on: (e) => [0x03, e, 0x01, 0x00], back: (e) => [0x00, e, 0x00, 0x00] },
     { name: '03 el 00 01', on: (e) => [0x03, e, 0x00, 0x01], back: (e) => [0x00, e, 0x00, 0x00] },
+    // the state as a level, not 01 (tried only by variants(), after "out of range")
+    { name: '03 el 64', on: (e) => [0x03, e, 0x64], back: (e) => [0x00, e, 0x00] },
+    { name: '03 el FF', on: (e) => [0x03, e, 0xFF], back: (e) => [0x00, e, 0x00] },
 ];
+// the element numbering tried by variants(): as the status, then one lower, then one higher
+const OFFSETS = [0, -1, 1];
 const RENEW_MS = 1000;
 const RETRY_MS = 2000;
 const IDLE_MS = 250;
@@ -263,6 +268,34 @@ class LampHold extends EventEmitter {
         });
     }
 
+    /**
+     * Output n refused (out of range / not supported / bad length) as the status numbers it: every record layout
+     * with every numbering of OFFSETS, one request each; the first the body controller takes is kept (saved).
+     * -> { ok, why }: why counts the refusals, e.g. "refused in every form (out of range x18)". Each is logged.
+     */
+    async _variants(n) {
+        const ctl = KINDS[this.kind].control, seen = {};
+        for (let li = 0; li < LAYOUTS.length; li++) {
+            for (const off of OFFSETS) {
+                const el = n + off;
+                if (el < 0 || el > 255) continue;
+                const req = ctl.concat(LAYOUTS[li].on(el));
+                const r = await this._ask(0x2F, req);
+                const what = !r ? 'no answer' : r[0] === 0x6F ? 'taken' : r[0] === 0x7F ? nrcText(r[2]) : hex(r.slice(0, 4));
+                this.log.info('lamps: variant 2F ' + hex(req) + ' -> ' + what);
+                if (r && r[0] === 0x6F) {
+                    this.layout = li; this.layoutSure = true; this.offset = off;
+                    this.store.save({ layout: li, offset: off });
+                    this.log.info('lamps: output ' + n + ' taken as ' + LAYOUTS[li].name + ', element ' + el + ' (offset ' + off + ')');
+                    return { ok: true };
+                }
+                seen[what] = (seen[what] || 0) + 1;
+                if (r && r[0] === 0x7F && (r[2] === 0x7E || r[2] === 0x7F)) await this._session(true);
+            }
+        }
+        return { ok: false, why: 'refused in every form (' + Object.keys(seen).map((k) => k + ' x' + seen[k]).join(', ') + ')' };
+    }
+
     /** Output n on for ms, then given back: { ok, lit, why }. Corrects the numbering offset when a neighbour lit. */
     test(n, ms) {
         return this._exclusive(async () => {
@@ -271,7 +304,12 @@ class LampHold extends EventEmitter {
             if (!(await this._session(true))) return { ok: false, lit: [], why: 'diagnostic session refused' };
             let lit = [], el = n + this.offset;
             try {
-                const r = await this._on(n);
+                let r = await this._on(n);
+                if (r !== true && /out of range|not supported|bad length/.test(r)) {
+                    const v = await this._variants(n);
+                    r = v.ok ? true : 'hard:' + v.why;
+                    el = n + this.offset;
+                }
                 if (r !== true) return { ok: false, lit: [], why: r.slice(r.indexOf(':') + 1) };
                 await this.sleep(300);
                 const after = await this.readStatus();
