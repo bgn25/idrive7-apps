@@ -72,7 +72,9 @@ async function background(bg) {
     }, log, { pollMs: 2000 })).catch((e) => log.warn('sill lights: speed: ' + (e && e.message || e)));
 
     // Lights on in reverse: the selector from the gearbox (stage R) or the selection (R); both, the car sends one
-    const REVERSE_AFTER_MS = 2000;          // still lit this long after R is left (no flicker through R-N-R)
+    // still lit this long after R is left (setting; no flicker through R-N-R), ended early above AFTER_MAX_KMH
+    const afterMs = () => 1000 * (Number(settings.get('reverseAfter')) || 2);
+    const AFTER_MAX_KMH = 15;
     const isR = (x) => x === 'R' || x === 2;
     const setReverse = (r, from) => {
         if (r === car.reverse) return;
@@ -85,7 +87,31 @@ async function background(bg) {
         statusGearboxDrive: (v) => { const st = v && v.statusActualStageDrive; if (st !== undefined && st !== null) setReverse(isR(st), 'gearbox'); },
         DataPowerTrain2: (v) => { const x = v && v.statusGearSelectionDrive; if (x !== undefined && x !== null && x !== '') setReverse(isR(x), 'selection'); },
     }, log)).catch((e) => log.warn('sill lights: gear: ' + (e && e.message || e)));
-    const reversing = () => settings.get('reverse') === true && (car.reverse || (car.reverseLeft && Date.now() - car.reverseLeft < REVERSE_AFTER_MS));
+    // the low beam: from the car's light signal (LampExterior2, a low beam field) when it sends one, else from the body
+    // controller's own outputs AL_L / AL_R (1, 2: low beam, as strobe.js names them), read every 2 s while needed
+    const beam = { signal: null, field: null, seen: false };
+    const onOff = (x) => (typeof x === 'string' ? (/OFF|AUS|NICHT/i.test(x) ? false : /ON|EIN/i.test(x) ? true : null) : x === true ? true : x === false ? false : null);
+    Promise.resolve().then(() => signals.watch('de.bmw.body.Light', '1', {
+        LampExterior2: (v) => {
+            if (!v || typeof v !== 'object') return;
+            if (!beam.seen) { beam.seen = true; log.info('sill lights: LampExterior2 ' + JSON.stringify(v)); }
+            const k = Object.keys(v).find((x) => /low.?beam|lowb|dipped|abblend/i.test(x));
+            if (k) { const b = onOff(v[k]); if (b !== null) { beam.signal = b; beam.field = k; } }
+        },
+    }, log)).catch((e) => log.warn('sill lights: light signal: ' + (e && e.message || e)));
+    const lowBeam = () => {
+        if (beam.signal !== null) return { on: beam.signal, from: 'light signal (' + beam.field + ')' };
+        const st = hold && hold.status;
+        if (st && st.length > 2 && hold && Date.now() - hold.statusAt < 6000) return { on: !!(st[1] || st[2]), from: 'body controller outputs 1, 2' };
+        return { on: null, from: 'not known yet' };
+    };
+    const beamOk = () => { if (settings.get('reverseLowBeam') !== true) return true; const b = lowBeam(); return b.on !== false; };
+    const reversing = () => {
+        if (settings.get('reverse') !== true || !beamOk()) return false;
+        if (car.reverse) return true;
+        if (!car.reverseLeft || Date.now() - car.reverseLeft >= afterMs()) return false;
+        return !(car.speed !== null && car.speed > AFTER_MAX_KMH);
+    };
 
     /** Why nothing is held now (null: hold what is switched on). */
     const pause = () => {
@@ -109,12 +135,15 @@ async function background(bg) {
         GROUPS.forEach(([k]) => { if (settings.get(k) === true) out = out.concat(listOf(L[k])); });
         return out;
     };
-    hold = new LampHold({ diag, log, want, store: { load: learned, save } });
+    hold = new LampHold({ diag, log, want, store: { load: learned, save },
+        // the low beam from the body controller's outputs, while it is needed and the light signal has none
+        watchStatus: () => settings.get('reverse') === true && settings.get('reverseLowBeam') === true && beam.signal === null
+            && !(car.parkedSince && Date.now() - car.parkedSince >= PARKED_MS) });
     hold.on('bad', (n, why) => log.warn('sill lights: output ' + n + ' refused for good (' + why + ')'));
     hold.start();
     settings.onChange(() => hold.kick());
     if (bg.onPanic) bg.onPanic((on) => { panicked = on; hold.kick(); });
-    return { hold, car, learned, save, pause, reversing, setFinding: (on) => { finding = on; hold.kick(); } };
+    return { hold, car, learned, save, pause, reversing, lowBeam, setFinding: (on) => { finding = on; hold.kick(); } };
 }
 
 mgu.run({
@@ -217,6 +246,7 @@ mgu.run({
         if (ctx.settingsRow) {
             GROUPS.forEach(([k, label]) => ctx.settingsRow({ label: label + ': lit by', value: () => listOf(learned()[k]).map(nameOf).join(', ') || 'not found yet', color: '#aab2bd' }));
             ctx.settingsRow({ label: 'Diagnostic or coding tool', value: 'Switch the lights off first', color: '#aab2bd' });
+            ctx.settingsRow({ label: 'Low beam now', value: () => { const b = B.lowBeam(); return (b.on === null ? '?' : b.on ? 'on' : 'off') + ' (' + b.from + ')'; }, color: '#aab2bd' });
         }
         ui.onClick('BTN_PAGE', () => go(page + 1));
         ctx.onTab((i) => { if (i >= 0 && i < TABS.length) go(i); });

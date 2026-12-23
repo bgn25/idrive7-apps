@@ -59,6 +59,7 @@ const isFn = (n) => n >= FN_BASE;
 const RENEW_MS = 1000;
 const RETRY_MS = 2000;
 const IDLE_MS = 250;
+const STATUS_EVERY_MS = 2000;     // the lamp status read this often while watchStatus() asks for it
 const HARD_FAILS = 5;
 const TRANSIENT = [0x10, 0x21, 0x22, 0x78, 0x7E, 0x7F];
 const HARD = [0x11, 0x12, 0x31, 0x33];
@@ -87,6 +88,10 @@ class LampHold extends EventEmitter {
         this.held = new Set(); this.bad = new Map(); this._fails = new Map();
         this.session = false; this.heldSince = 0;
         this._jobs = []; this._quit = false; this._wake = null; this._loop = null;
+        // the lamp status read now and then while o.watchStatus() says so (e.g. the low beam for Lights on in reverse):
+        // h.status [spare, output 1, ...] or null, h.statusAt
+        this.watchStatus = o.watchStatus || (() => false);
+        this.status = null; this.statusAt = 0;
     }
 
     _say(state, note) {
@@ -178,13 +183,31 @@ class LampHold extends EventEmitter {
         return (TRANSIENT.indexOf(c) >= 0 ? 'transient:' : 'hard:') + nrcText(c);
     }
 
+    /**
+     * Element el given back to the body controller. returnControlToECU (00) takes no state, so the short record
+     * (2F E3B5 00 el) first; the long one (00 el 00) left a G05's handles lit until the body controller's own timeout
+     * (~15 s). If the short one is refused: switched off (03 el 00) then the long one, but not while a light function is
+     * held (that would keep the output dark under it, e.g. Function 19's handles for ~15 s). What the unit takes is kept.
+     */
+    async _giveBack(layout, el) {
+        const ctl = KINDS[this.kind].control, L = LAYOUTS[layout];
+        const short = layout === 1 ? [0x00, 0x00, el] : [0x00, el];
+        if (this.shortBack !== false) {
+            const r = await this._ask(0x2F, ctl.concat(short));
+            const ok = !!(r && r[0] === 0x6F);
+            if (this.shortBack === undefined) this.log.info('lamps: give back 2F ' + hex(ctl.concat(short)) + ' -> ' + (ok ? 'taken' : r ? hex(r.slice(0, 3)) : 'no answer'));
+            if (ok) { this.shortBack = true; return; }
+            if (r && r[0] === 0x7F && (r[2] === 0x13 || r[2] === 0x31 || r[2] === 0x12)) this.shortBack = false;
+        }
+        const fnHeld = (this._wantNow || []).some((x) => isFn(x));
+        if (!fnHeld) await this._ask(0x2F, ctl.concat(L.off(el)));
+        await this._ask(0x2F, ctl.concat(L.back(el)));
+    }
+
     async _back(n) {
         if (isFn(n)) { await this._fnOn(n - FN_BASE, 0); this.held.delete(n); return; }
-        // switched off first (at once): on a G05 the return to the car alone left the output lit until the body
-        // controller's own short-term timeout (about 15 s), then cut it
-        const c = this._cmd(n), ctl = KINDS[this.kind].control;
-        await this._ask(0x2F, ctl.concat(LAYOUTS[c.layout].off(c.el)));
-        await this._ask(0x2F, ctl.concat(LAYOUTS[c.layout].back(c.el)));
+        const c = this._cmd(n);
+        await this._giveBack(c.layout, c.el);
         this.held.delete(n);
     }
 
@@ -224,8 +247,14 @@ class LampHold extends EventEmitter {
                 try { j.resolve(await j.fn()); } catch (e) { j.reject(e); }
                 continue;
             }
+            if (this.watchStatus() && this.now() - this.statusAt >= STATUS_EVERY_MS) {
+                this.statusAt = this.now();
+                const st = await this.readStatus();
+                if (st) this.status = st;
+            }
             let want = [];
             try { want = (this.want() || []).filter((n, i, a) => Number.isInteger(n) && n > 0 && a.indexOf(n) === i && !this.bad.has(n)); } catch (e) { this.log.warn('lamps: want: ' + e); }
+            this._wantNow = want;
             if (!want.length) {
                 if (this.held.size || this.session) await this._releaseAll('not wanted now');
                 this._say('off', '');
@@ -421,10 +450,7 @@ class LampHold extends EventEmitter {
                 }
                 return { ok: true, lit: found.lit, req: '2F ' + hex(found.req) };
             } finally {
-                if (found) {
-                    await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].off(found.t.el)));
-                    await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].back(found.t.el)));
-                }
+                if (found) await this._giveBack(found.t.layout, found.t.el);
                 await this._session(false);
             }
         });
