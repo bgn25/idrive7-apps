@@ -130,6 +130,12 @@ function draw(cv, G, t, v, act) {
     column(cv, G, t, W - 200, 'PERDEA', stateText('blind', v.blind, v.moving && v.moving.blind),
         v.moving && v.moving.blind ? (v.blindTo > 0.5 ? 'se deschide' : 'se inchide') : '', blindCol);
 
+    // in car mode: what the car answered, on screen so it can be photographed (the log file is out of reach)
+    if (live && v.diag) {
+        const lines = v.diag.slice(0, 9);
+        lines.forEach((ln, i) => cv.text(ln, 40, G.TOP + 236 + i * 21, 15, i === 0 ? t.text : t.dim, { font: 'label', literal: true }));
+    }
+
     // the note: what just happened, or what this mode does
     const note = v.note || (live ? 'Stare citita din masina. Butoanele nu trimit inca nimic.' : 'Simulare: nimic nu e trimis la masina.');
     cv.text(note, W / 2, btnTop - 18, 19, v.noteWarn ? (t.warn || '#d29922') : t.dim, { align: 'center', font: 'label', literal: true });

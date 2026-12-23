@@ -1,9 +1,9 @@
-# Trapă (BMW X5 G05, iDrive 7)
+# Trapa (BMW X5 G05, iDrive 7)
 
 Mașina văzută de sus, cu trapa panoramică și perdeaua, plus două butoane: **Trapă** și **Perdea**. Fiecare buton
 deschide, închide sau oprește, la fel ca butonul din plafon.
 
-> **Versiunea 0.1, experimentală. Nu trimite nicio comandă care schimbă ceva la mașină.**
+> **Versiunea 0.2, experimentală. Nu trimite nicio comandă care schimbă ceva la mașină.**
 
 ## Ce face
 

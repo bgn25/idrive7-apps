@@ -1,8 +1,8 @@
 {
   "id": "trapa",
-  "title": "Trapă",
+  "title": "Trapa",
   "description": "Trapa panoramică BMW X5 G05: mașina văzută de sus, trapa și perdeaua, două butoane (deschide / închide / stop). Versiunea 1 nu trimite nicio comandă: simulare sau starea citită din mașină; citește identitatea FZD (doar citire) pentru versiunea următoare. EXPERIMENTAL.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vendor": "custom",
   "loggingId": "OAA7",
   "iconGlyph": "TR",
@@ -23,11 +23,11 @@
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Trapă",
+      "title": "Trapa",
       "buttons": [
-        ["BTN_GLASS", "Trapă"],
+        ["BTN_GLASS", "Trapa"],
         ["BTN_BLIND", "Perdea"],
-        ["BTN_SETTINGS", "Setări"]
+        ["BTN_SETTINGS", "Setari"]
       ]
     }
   ],
