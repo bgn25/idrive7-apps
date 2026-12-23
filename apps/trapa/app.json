@@ -2,7 +2,7 @@
   "id": "trapa",
   "title": "Trapa",
   "description": "Trapa panoramica BMW X5 G05: masina vazuta de sus, trapa si perdeaua, doua butoane. Starea reala citita din modulul de plafon; comenzile (optionale, oprite implicit) simuleaza apasarea butonului din plafon prin modulul de plafon. EXPERIMENTAL.",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "vendor": "custom",
   "loggingId": "OAA7",
   "iconGlyph": "TR",

@@ -2,7 +2,12 @@
 /**
  * ctl.js - the two buttons driving the real roof, by SIMULATING THE ROOF SWITCH: the roof module's routine
  * SHD_ESH_TASTER_STEUERN (31 01 A188, "Simulation des Tasters (Tastendruck)", FZD_G11 description) with
- * ELEMENT 0xB0 (the SHD + ESH switch), RICHTUNG 01 open / 02 close, ZEIT = how long the switch is held (ms).
+ * ELEMENT 0xB0 (the SHD + ESH switch), RICHTUNG, ZEIT = how long the switch is held (ms).
+ *   01 / 02  open / close, first detent: moves only while "held" (ZEIT). On the car (0.4): a 300 ms open press
+ *            from closed only lifted the glass (50/497 mm, tilt position), so this is the manual stage.
+ *   03 / 04  "Maut" open / close: the second detent, the one-touch run (the module's "Reversieren Mautlauf" is the
+ *            anti-pinch reversal of exactly that run). Used for open and close.
+ *   A short manual press stops a running roof, as a tap on the switch does.
  *
  * Why the switch and not a motor command: a simulated press goes through the roof module's own logic, the same as a
  * finger on the switch: the blind runs ahead of the glass (DeltaESH-SHD in its coding), the comfort position, and
@@ -24,14 +29,15 @@
  *   c.step()                           every poll: carries on a sequence (blind then glass), gives up after 30 s
  */
 
-const OPEN = 0x01, CLOSE = 0x02;
+const OPEN = 0x03, CLOSE = 0x04;            // one-touch (Maut) open / close
+const TIP_OPEN = 0x01, TIP_CLOSE = 0x02;    // first detent: used to stop
 const TAP_MS = 300;          // a short press, like a tap on the switch
 const MIN_GAP = 800;         // ms between two presses
 const STALE = 2000;          // status older than this: no press
 const SEQ_TIMEOUT = 30000;
 
 const closed = (d) => d.open <= 0.02;
-const fullyOpen = (d) => d.open >= 0.98;
+const fullyOpen = (d) => d.open >= 0.95;     // the blind stops a little short of its end (1124/1147 mm on the car)
 
 class Control {
     constructor(o) {
@@ -59,7 +65,7 @@ class Control {
         try {
             const r = await this.tap(dir, TAP_MS);
             const res = describe(r);
-            this.log.info('trapa: press ' + (dir === OPEN ? 'open' : 'close') + ' (' + what + ') -> ' + res.text);
+            this.log.info('trapa: press ' + ({ 1: 'tip open', 2: 'tip close', 3: 'auto open', 4: 'auto close' }[dir] || dir) + ' (' + what + ') -> ' + res.text);
             return res.ok ? what : res.text;
         } catch (e) {
             this.log.warn('trapa: press failed: ' + ((e && e.message) || e));
@@ -70,7 +76,7 @@ class Control {
     _stop(d) {
         this.seq = null;
         // a press while it runs stops it: pressed the way it moves, so a press not taken as "stop" can't reverse it
-        return this._press(d.moving === 'close' ? CLOSE : OPEN, 'Oprit');
+        return this._press(d.moving === 'close' ? TIP_CLOSE : TIP_OPEN, 'Oprit');
     }
 
     async glass() {
@@ -89,7 +95,7 @@ class Control {
         const s = this._ok(); if (s.why) return s.why;
         const { g } = s;
         if (g.moving) return this._stop(g);
-        if (fullyOpen(g) || closed(g)) return 'Trapa nu e in pozitia de confort.';
+        if (!g.comfort) return 'Trapa nu e in pozitia de confort.';
         return this._press(OPEN, 'Se deschide trapa complet');
     }
 
@@ -120,7 +126,7 @@ class Control {
             return null;
         }
         // blindOnly: if the glass starts to follow, stop it; done once the blind stands fully open
-        if (g.moving === 'open') { this.seq = null; return this._press(OPEN, 'Perdea deschisa (trapa oprita)'); }
+        if (g.moving === 'open') { this.seq = null; return this._press(TIP_OPEN, 'Perdea deschisa (trapa oprita)'); }
         if (fullyOpen(b) && !b.moving) this.seq = null;
         return null;
     }
@@ -146,4 +152,4 @@ function describe(r) {
 /** The request bytes after 0x31: start routine A188, switch SHD+ESH, direction, press time (ms, big-endian). */
 function request(dir, ms) { return [0x01, 0xA1, 0x88, 0xB0, dir, (ms >> 8) & 0xFF, ms & 0xFF]; }
 
-module.exports = { Control, describe, request, OPEN, CLOSE, TAP_MS };
+module.exports = { Control, describe, request, OPEN, CLOSE, TIP_OPEN, TIP_CLOSE, TAP_MS };

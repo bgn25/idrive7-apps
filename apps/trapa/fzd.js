@@ -44,11 +44,16 @@ function decode(reply, did) {
     if (!(move in MOVE) || !(pos in POS) || pct > 100) {
         return { ok: false, why: 'valori neasteptate (miscare ' + move + ', pozitie ' + pos + ', ' + pct + '%)', raw: hex(reply) };
     }
+    // how far open: the module's own end positions first, then the travel in mm (the percent byte is not reliable
+    // at the closed end: a car reported 0 % = "open" with the glass closed at 1/497 mm)
+    const mm = s16(b, 9), mmMax = s16(b, 13);
+    const open = pos === 0x01 ? 0 : pos === 0x02 ? 1
+        : mmMax > 0 ? Math.max(0, Math.min(1, mm / mmMax)) : (100 - pct) / 100;
     const moving = move === 0x01 ? 'open' : (move >= 0x04 && move <= 0x06) ? 'close' : move === 0x08 ? 'tilt' : null;
     const tilt = pos === 0x07 || (lage === 0x01 && pos !== 0x01);
     return {
-        ok: true, open: (100 - pct) / 100, pct, moving, tilt, normed: NORMED.has(init),
-        hall: u16(b, 3), mm: s16(b, 9), mmMax: s16(b, 13),
+        ok: true, open, pct, moving, tilt, comfort: pos === 0x08, normed: NORMED.has(init),
+        hall: u16(b, 3), mm, mmMax,
         posText: POS[pos], moveText: MOVE[move], lageText: LAGE[lage] || '-', raw: hex(reply),
     };
 }
@@ -63,7 +68,7 @@ function decodeSwitch(reply) {
 function line(d) {
     if (!d) return 'se citeste...';
     if (!d.ok) return d.why;
-    return d.posText + ' · ' + (100 - d.pct) + '% deschis · ' + d.mm + '/' + d.mmMax + ' mm · ' + d.moveText + (d.normed ? '' : ' · NENORMAT');
+    return d.posText + ' · ' + Math.round(d.open * 100) + '% deschis · ' + d.mm + '/' + d.mmMax + ' mm · ' + d.moveText + (d.normed ? '' : ' · NENORMAT');
 }
 
 module.exports = { DID, LEN, decode, decodeSwitch, line, hex };

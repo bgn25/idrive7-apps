@@ -100,7 +100,7 @@ mgu.run({
                     : controlOn() ? 'Butoanele apasa butonul din plafon prin modulul de plafon.'
                         : 'Stare reala. Comenzile sunt oprite (Setari: Comenzi trapa).'),
                 // the comfort position: one more open press goes to 100%
-                showFull: !!(controlOn() && g && !g.moving && g.open > 0.02 && g.open < 0.98),
+                showFull: !!(controlOn() && g && !g.moving && g.comfort),
             };
         };
 
