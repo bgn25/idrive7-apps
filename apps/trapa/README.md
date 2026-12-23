@@ -3,19 +3,16 @@
 Mașina văzută de sus, cu trapa panoramică și perdeaua, plus două butoane: **Trapă** și **Perdea**. Fiecare buton
 deschide, închide sau oprește, la fel ca butonul din plafon.
 
-> **Versiunea 0.2, experimentală. Nu trimite nicio comandă care schimbă ceva la mașină.**
+> **Versiunea 0.3, experimentală. Nu trimite nicio comandă care schimbă ceva la mașină.**
 
 ## Ce face
 
 | Setare **Mod** | Ce vezi | Ce face cu mașina |
 |---|---|---|
 | **Simulare** (implicit) | Butoanele mișcă trapa și perdeaua în desen, după regulile mașinii: perdeaua se deschide întâi, apoi trapa; perdeaua nu se închide peste trapa deschisă | Nimic |
-| **Stare reală** | Desenul arată starea trimisă de mașină (`DoorsWindowsRoofMirrors`, dacă trimite câmpuri de trapă) | Doar citire. Butoanele afișează că nu sunt încă active |
+| **Stare reală** | Desenul arată starea citită direct din modulul de plafon (FZD, `22 D196` trapa, `22 D1BA` perdeaua, `22 D192` butonul din plafon), de două ori pe secundă cât e ecranul deschis | Doar citire. Butoanele afișează că nu sunt încă active |
 
-La pornire, aplicația întreabă modulul de plafon (FZD, adresa `0x56`) cine e (`22 F150`, `22 F18A`). Cererile trec
-prin `kit/readonly-diag.js`, care oprește orice nu e citire înainte să ajungă la mașină. Răspunsurile și câmpurile
-de stare primite de la mașină se scriu în jurnalul aplicației (`trapa.log`, liniile care încep cu `trapa:`).
-Jurnalul ăsta e necesar pentru versiunea care va comanda trapa reală.
+Formatul răspunsurilor vine din descrierea publică EDIABAS a modulului de plafon din familia G11 (FZD_G11, Delphi). Dacă modulul tău răspunde altfel, aplicația scrie pe ecran „format necunoscut” și octeții primiți, în loc să ghicească. Toate cererile trec prin `kit/readonly-diag.js`, care oprește înainte să ajungă la mașină orice nu e citire.
 
 ## Instalare
 
@@ -27,7 +24,8 @@ Jurnalul ăsta e necesar pentru versiunea care va comanda trapa reală.
 
 - `app.json`: id, semnale, ecran, setări
 - `main.js`: butoanele, modurile, citirea stării și a FZD
-- `roof.js`: modelul trapei și al perdelei, plus citirea câmpurilor de trapă din starea mașinii
+- `roof.js`: modelul simulat al trapei și al perdelei
+- `fzd.js`: decodarea stării citite din modulul de plafon
 - `view.js`: desenul
 
 Nu e afiliată cu BMW. O folosești pe propria răspundere.

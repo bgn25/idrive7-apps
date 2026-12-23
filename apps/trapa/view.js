@@ -132,8 +132,8 @@ function draw(cv, G, t, v, act) {
 
     // in car mode: what the car answered, on screen so it can be photographed (the log file is out of reach)
     if (live && v.diag) {
-        const lines = v.diag.slice(0, 9);
-        lines.forEach((ln, i) => cv.text(ln, 40, G.TOP + 236 + i * 21, 15, i === 0 ? t.text : t.dim, { font: 'label', literal: true }));
+        const lines = v.diag.slice(0, 11);
+        lines.forEach((ln, i) => cv.text(ln, 40, G.TOP + 222 + i * 20, 15, i === 0 ? t.text : t.dim, { font: 'label', literal: true }));
     }
 
     // the note: what just happened, or what this mode does
