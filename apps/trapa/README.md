@@ -3,14 +3,14 @@
 Mașina văzută de sus, cu trapa panoramică și perdeaua, plus două butoane: **Trapă** și **Perdea**. Fiecare buton
 deschide, închide sau oprește, la fel ca butonul din plafon.
 
-> **Versiunea 0.3, experimentală. Nu trimite nicio comandă care schimbă ceva la mașină.**
+> **Versiunea 0.4, experimentală. Comenzile sunt oprite implicit; pornite, ele apasă butonul din plafon prin modulul de plafon.**
 
 ## Ce face
 
 | Setare **Mod** | Ce vezi | Ce face cu mașina |
 |---|---|---|
 | **Simulare** (implicit) | Butoanele mișcă trapa și perdeaua în desen, după regulile mașinii: perdeaua se deschide întâi, apoi trapa; perdeaua nu se închide peste trapa deschisă | Nimic |
-| **Stare reală** | Desenul arată starea citită direct din modulul de plafon (FZD, `22 D196` trapa, `22 D1BA` perdeaua, `22 D192` butonul din plafon), de două ori pe secundă cât e ecranul deschis | Doar citire. Butoanele afișează că nu sunt încă active |
+| **Stare reală** | Desenul arată starea citită direct din modulul de plafon (FZD, `22 D196` trapa, `22 D1BA` perdeaua, `22 D192` butonul din plafon), de două ori pe secundă cât e ecranul deschis | Doar citire, cu **Comenzi trapa: Oprite** (implicit). Cu **Pornite**, butoanele cer modulului de plafon să simuleze o apăsare a butonului din plafon (`31 01 A188`, comutator SHD+ESH): perdeaua merge înaintea geamului și anti-prinderea rămâne cea normală. Aplicația refuză dacă starea nu e la zi, dacă trapa nu e normată sau dacă perdeaua s-ar închide peste trapa deschisă |
 
 Formatul răspunsurilor vine din descrierea publică EDIABAS a modulului de plafon din familia G11 (FZD_G11, Delphi). Dacă modulul tău răspunde altfel, aplicația scrie pe ecran „format necunoscut” și octeții primiți, în loc să ghicească. Toate cererile trec prin `kit/readonly-diag.js`, care oprește înainte să ajungă la mașină orice nu e citire.
 
@@ -26,6 +26,7 @@ Formatul răspunsurilor vine din descrierea publică EDIABAS a modulului de plaf
 - `main.js`: butoanele, modurile, citirea stării și a FZD
 - `roof.js`: modelul simulat al trapei și al perdelei
 - `fzd.js`: decodarea stării citite din modulul de plafon
+- `ctl.js`: butoanele: ce apăsare se trimite și când (deschide, închide, stop, 100% din poziția de confort)
 - `view.js`: desenul
 
 Nu e afiliată cu BMW. O folosești pe propria răspundere.

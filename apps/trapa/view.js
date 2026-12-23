@@ -141,9 +141,11 @@ function draw(cv, G, t, v, act) {
     cv.text(note, W / 2, btnTop - 18, 19, v.noteWarn ? (t.warn || '#d29922') : t.dim, { align: 'center', font: 'label', literal: true });
 
     // the two buttons (drawn here where the kit runs the screen; elsewhere the HMI bar has them)
-    const bw = 330, bh = 56, gap = 40, by = btnTop;
-    const bx = (W - (2 * bw + gap)) / 2;
+    const bw = 330, bh = 56, gap = 40, by = btnTop, fw = 170, fgap = 30;
+    const extra = v.showFull ? fw + fgap : 0;
+    const bx = (W - (2 * bw + gap + extra)) / 2 + extra;
     const mg = v.moving && v.moving.glass, mb = v.moving && v.moving.blind;
+    if (v.showFull) G.button(cv, t, bx - extra, by, fw, bh, 'Complet 100%', act.full, { key: 'tr_full' });
     G.button(cv, t, bx, by, bw, bh, buttonLabel('glass', v.glass, mg || mb), act.glass,
         Object.assign({ key: 'tr_glass' }, mg ? { color: t.crit || '#ef2b2d', primary: true } : {}));
     G.button(cv, t, bx + bw + gap, by, bw, bh, buttonLabel('blind', v.blind, mg || mb), act.blind,

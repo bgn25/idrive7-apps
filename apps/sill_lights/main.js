@@ -129,11 +129,14 @@ mgu.run({
         const find = { list: [], sel: 0, watching: false, left: 0, seenNow: [], testing: null, result: '', outputs: 0, scanning: null, fnLit: {} };
 
         const groupOf = (n) => { const L = learned(); return GROUPS.map(([k]) => k).find((k) => listOf(L[k]).indexOf(n) >= 0) || null; };
+        // what the arrows step through: what is assigned now first (so it can always be changed or removed, also
+        // after a restart), then what Watch / Try functions found, else every output
         const candidates = () => {
-            if (find.list.length) return find.list;
-            const all = [];
-            for (let i = 1; i <= (find.outputs || 64); i++) all.push(i);
-            return all;
+            const L = learned(), mine = [];
+            GROUPS.forEach(([k]) => listOf(L[k]).forEach((n) => { if (mine.indexOf(n) < 0) mine.push(n); }));
+            let rest = find.list;
+            if (!rest.length) { rest = []; for (let i = 1; i <= (find.outputs || 64); i++) rest.push(i); }
+            return mine.concat(rest.filter((n) => mine.indexOf(n) < 0));
         };
         const current = () => { const c = candidates(); return c[Math.max(0, Math.min(c.length - 1, find.sel))]; };
 
@@ -204,6 +207,9 @@ mgu.run({
                 GROUPS.forEach(([k]) => { patch[k] = listOf(L[k]).filter((x) => x !== n); });
                 if (next) patch[next] = patch[next].concat([n]).sort((a, b) => a - b);
                 save(patch);
+                // keep it reachable (and selected) once it is no longer assigned
+                if (find.list.indexOf(n) < 0) find.list.unshift(n);
+                find.sel = candidates().indexOf(n);
                 log.info('sill lights: output ' + n + ' -> ' + (next || 'neither'));
             },
         };
