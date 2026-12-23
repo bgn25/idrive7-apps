@@ -9,13 +9,14 @@
  */
 const WARM = '#ffe2b0';        // the lamps' light (warm white)
 const LED = '#fff6e6';
+const COOL = '#f2f6ff';      // the light carpet's white
 
 /** A soft pool of light from top down: stacked fading bands, each narrower, so the sides fade too. */
-function pool(cv, G, cx, top, w, h, a) {
+function pool(cv, G, cx, top, w, h, a, c) {
     const n = 18;
     for (let i = 0; i < n; i++) {
         const ww = w * (1 - i * 0.045), hh = h * (1 - i * 0.03);
-        cv.gradientRect(cx - ww / 2, top, ww, hh, [[0, G.withAlpha(WARM, a / n * 1.5)], [1, G.withAlpha(WARM, 0)]]);
+        cv.gradientRect(cx - ww / 2, top, ww, hh, [[0, G.withAlpha(c || WARM, a / n * 1.5)], [1, G.withAlpha(c || WARM, 0)]]);
     }
 }
 
@@ -171,17 +172,26 @@ function photo(cv, G, b, lit) {
         const d = i * 5;
         cv.roundRect(ix + IMG.LW * 0.06 - d, ground - 8 - d * 0.25, IMG.LW * 0.88 + 2 * d, 14 + d * 0.5, 7 + d * 0.25, G.withAlpha('#000000', i ? 0.09 : 0.5));
     }
-    // the light carpet on the ground, under the car's edge
+    // the light carpet on the ground: white stripes that leave the sill under the front door and sweep out and back
+    // along the floor towards the rear, brightest at the car, fading as they go (as the car's own projector draws it)
     if (lit.sills) {
-        const cx = ix + S.carpet[0], cy = iy + S.carpet[1];
-        pool(cv, G, cx, cy - 8, 190, 24, 0.5);
-        for (let k = 0; k < RINGS; k++) {
-            const r0 = 30 + k * 22, r1 = r0 + 10, a = 0.9 * (1 - k / (RINGS + 1.5));
-            const pts = [];
-            for (let i = 0; i <= 28; i++) { const t = Math.PI * (0.05 + 0.9 * i / 28); pts.push([cx + Math.cos(t) * r1 * 1.3, cy + Math.sin(t) * r1 * RY]); }
-            for (let i = 28; i >= 0; i--) { const t = Math.PI * (0.05 + 0.9 * i / 28); pts.push([cx + Math.cos(t) * r0 * 1.3, cy + Math.sin(t) * r0 * RY]); }
-            cv.fill(pts, G.withAlpha(WARM, a));
+        const dir = S.rear || -1;                         // the rear is to the left in this picture
+        const cx = ix + S.carpet[0], gy = iy + S.carpet[1];
+        // nested quarter-ellipses round a point at the front door's sill: each leaves the sill further back and
+        // curves out onto the floor; brightest where it leaves the car, fading out on the floor
+        const N = 7, SEG = 24, C = cx + dir * 150;
+        for (let k = 0; k < N; k++) {
+            const rx = 46 + k * 30, ry = 9 + k * 7.6, w = 4 + k * 0.7;
+            const pt = (u) => { const th = Math.PI / 2 * (1 - u * 0.92); return [C - dir * rx * Math.sin(th), gy + ry * Math.cos(th)]; };
+            for (let i = 0; i < SEG; i++) {
+                const u0 = i / SEG, u1 = (i + 1) / SEG;
+                const a = (1 - k / (N + 4)) * Math.pow(1 - u0, 1.25);
+                const p0 = pt(u0), p1 = pt(u1);
+                cv.fill([[p0[0], p0[1] - w / 2], [p1[0], p1[1] - w / 2], [p1[0], p1[1] + w / 2], [p0[0], p0[1] + w / 2]], G.withAlpha(COOL, a));
+            }
         }
+        // the soft white of the floor around the bands, at the sill
+        pool(cv, G, cx + dir * 60, gy - 3, 260, 26, 0.22, COOL);
     }
     const pic = G.layer('sill_lights_car', IMG.LW, IMG.LH, (c) => IMG.draw(c), cv.textScale);
     if (pic && !pic.carSoft) {

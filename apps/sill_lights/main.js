@@ -150,6 +150,8 @@ mgu.run({
     background,
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        // the settings' top line: "Version x.y.z · BG"
+        if (ctx.spec && ctx.spec.version && !/·/.test(ctx.spec.version)) ctx.spec.version = ctx.spec.version + ' · BG';
         const B = ctx.background || await background(ctx);
         const { hold, learned, save, pause } = B;
         // one screen, two tabs (the kit's renderer draws one screen per app: tabs, not a second state)

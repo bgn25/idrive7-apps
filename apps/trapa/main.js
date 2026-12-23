@@ -22,6 +22,9 @@ const F = require('./fzd');
 const V = require('./view');
 
 const FZD = 0x56;
+
+// the version line at the top of Settings: "Version 1.0.2 · BG" (display only: the package keeps its plain version)
+if (mgu.SPEC && mgu.SPEC.version && !/ · BG$/.test(mgu.SPEC.version)) mgu.SPEC.version += ' · BG';
 const hex = (b) => (b || []).map((x) => (x < 16 ? '0' : '') + x.toString(16).toUpperCase()).join(' ');
 
 mgu.run({
