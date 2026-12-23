@@ -126,7 +126,7 @@ mgu.run({
         // one screen, two tabs (the kit's renderer draws one screen per app: tabs, not a second state)
         const TABS = ['Lights', 'Find lights'];
         let page = 0;
-        const find = { list: [], sel: 0, watching: false, left: 0, seenNow: [], testing: null, result: '', outputs: 0, scanning: null };
+        const find = { list: [], sel: 0, watching: false, left: 0, seenNow: [], testing: null, result: '', outputs: 0, scanning: null, fnLit: {} };
 
         const groupOf = (n) => { const L = learned(); return GROUPS.map(([k]) => k).find((k) => listOf(L[k]).indexOf(n) >= 0) || null; };
         const candidates = () => {
@@ -182,11 +182,20 @@ mgu.run({
                 const r = await hold.scanFunctions(n, (p) => { find.scanning = { n, fn: p.fn }; });
                 find.scanning = null;
                 if (!r.ok) { find.result = r.why; return; }
-                const fs = r.found.map((x) => FN_BASE + x.fn);
+                // only functions that light nothing but door lights: the outputs Watch saw switch on with the doors
+                // (else output n alone). Others light it too, but with hazards / headlights / tail lights: left out.
+                const doorOuts = find.list.filter((x) => !isFn(x));
+                const allowed = new Set(doorOuts.length ? doorOuts : [n]);
+                const clean = r.found.filter((x) => x.lit.every((o) => allowed.has(o)));
+                const dirty = r.found.length - clean.length;
+                r.found.forEach((x) => { find.fnLit[FN_BASE + x.fn] = x.lit; });
+                log.info('sill lights: functions lighting ' + n + ': ' + r.found.map((x) => hex([x.fn]) + ' (' + x.lit.join(',') + ')').join(' ') + '; door lights only: ' + (clean.map((x) => hex([x.fn])).join(', ') || 'none'));
+                if (!clean.length) { find.result = 'Only functions that also light other lamps (hazards, headlights) light output ' + n + ': none taken.'; return; }
+                const fs = clean.map((x) => FN_BASE + x.fn);
                 fs.forEach((f) => { if (find.list.indexOf(f) < 0) find.list.push(f); });
                 find.sel = find.list.indexOf(fs[0]);
-                find.result = (fs.length > 1 ? 'Functions ' + r.found.map((x) => hex([x.fn])).join(', ') + ' light' : nameOf(fs[0]) + ' lights')
-                    + ' output ' + n + '. Use for the same light: the one the car allows is held.';
+                find.result = (fs.length > 1 ? 'Functions ' + clean.map((x) => hex([x.fn])).join(', ') + ' light' : nameOf(fs[0]) + ' lights') + ' output ' + n
+                    + (dirty ? '. ' + dirty + ' more also light other lamps: left out.' : '.');
             },
             assign: () => {
                 const n = current(), g = groupOf(n), L = learned();
@@ -273,7 +282,7 @@ mgu.run({
                 cv.text(find.seenNow.length ? 'Switched on: ' + find.seenNow.join(', ') : 'Nothing switched on yet', cx, 215, 24, t.text, { align: 'center', font: 'label' });
             } else {
                 cv.text(nameOf(n) + (KNOWN[n] ? '  (' + KNOWN[n] + ')' : ''), cx, 160, 46, t.text, { align: 'center', font: 'bold' });
-                cv.text((find.sel + 1) + ' of ' + candidates().length + '   ·   ' + (g === 'sills' ? 'Door sills' : g === 'handles' ? 'Door handles' : 'not used'),
+                cv.text((find.sel + 1) + ' of ' + candidates().length + (find.fnLit[n] ? '   ·   lights ' + find.fnLit[n].join(', ') : '') + '   ·   ' + (g === 'sills' ? 'Door sills' : g === 'handles' ? 'Door handles' : 'not used'),
                     cx, 200, 22, g ? t.ok || t.text : t.dim, { align: 'center', font: 'label' });
                 if (find.scanning) cv.text('Trying light function ' + hex([find.scanning.fn]) + ' of 7F... lights may flash', cx, 245, 24, t.accent, { align: 'center', font: 'bold' });
                 else if (find.testing) cv.text('Testing ' + nameOf(find.testing) + '... look at the car', cx, 245, 24, t.accent, { align: 'center', font: 'bold' });
