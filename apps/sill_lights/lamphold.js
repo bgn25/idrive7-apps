@@ -39,13 +39,13 @@ const KINDS = {
     bdc: { name: 'BDC', status: [0x45, 0x00], control: [0x45, 0x01] },
 };
 const LAYOUTS = [
-    { name: '03 el 01', on: (e) => [0x03, e, 0x01], back: (e) => [0x00, e, 0x00] },
-    { name: '03 00 el 01', on: (e) => [0x03, 0x00, e, 0x01], back: (e) => [0x00, 0x00, e, 0x00] },
-    { name: '03 el 01 00', on: (e) => [0x03, e, 0x01, 0x00], back: (e) => [0x00, e, 0x00, 0x00] },
-    { name: '03 el 00 01', on: (e) => [0x03, e, 0x00, 0x01], back: (e) => [0x00, e, 0x00, 0x00] },
+    { name: '03 el 01', on: (e) => [0x03, e, 0x01], off: (e) => [0x03, e, 0x00], back: (e) => [0x00, e, 0x00] },
+    { name: '03 00 el 01', on: (e) => [0x03, 0x00, e, 0x01], off: (e) => [0x03, 0x00, e, 0x00], back: (e) => [0x00, 0x00, e, 0x00] },
+    { name: '03 el 01 00', on: (e) => [0x03, e, 0x01, 0x00], off: (e) => [0x03, e, 0x00, 0x00], back: (e) => [0x00, e, 0x00, 0x00] },
+    { name: '03 el 00 01', on: (e) => [0x03, e, 0x00, 0x01], off: (e) => [0x03, e, 0x00, 0x00], back: (e) => [0x00, e, 0x00, 0x00] },
     // the state as a level, not 01 (tried only by variants(), after "out of range")
-    { name: '03 el 64', on: (e) => [0x03, e, 0x64], back: (e) => [0x00, e, 0x00] },
-    { name: '03 el FF', on: (e) => [0x03, e, 0xFF], back: (e) => [0x00, e, 0x00] },
+    { name: '03 el 64', on: (e) => [0x03, e, 0x64], off: (e) => [0x03, e, 0x00], back: (e) => [0x00, e, 0x00] },
+    { name: '03 el FF', on: (e) => [0x03, e, 0xFF], off: (e) => [0x03, e, 0x00], back: (e) => [0x00, e, 0x00] },
 ];
 // The body controller's light functions (strobe.js): 2E D542 00 <function> <time in 10 ms, 2 bytes> switches one of
 // the car's own light functions on, and the body controller ends it by itself after the time (time 0: at once). An
@@ -180,8 +180,11 @@ class LampHold extends EventEmitter {
 
     async _back(n) {
         if (isFn(n)) { await this._fnOn(n - FN_BASE, 0); this.held.delete(n); return; }
-        const c = this._cmd(n);
-        await this._ask(0x2F, KINDS[this.kind].control.concat(LAYOUTS[c.layout].back(c.el)));
+        // switched off first (at once): on a G05 the return to the car alone left the output lit until the body
+        // controller's own short-term timeout (about 15 s), then cut it
+        const c = this._cmd(n), ctl = KINDS[this.kind].control;
+        await this._ask(0x2F, ctl.concat(LAYOUTS[c.layout].off(c.el)));
+        await this._ask(0x2F, ctl.concat(LAYOUTS[c.layout].back(c.el)));
         this.held.delete(n);
     }
 
@@ -327,9 +330,15 @@ class LampHold extends EventEmitter {
                         continue;
                     }
                     taken++;
-                    await this.sleep(350);
-                    const s = await this.readStatus(), lit = [];
-                    if (s) for (let i = 1; i < s.length && i < base.length; i++) if (!base[i] && s[i]) lit.push(i);
+                    // read three times across the second it is on: flashing lamps (hazards, indicators) are
+                    // dark half the time, one read could miss them
+                    const lit = [];
+                    for (let k = 0; k < 3; k++) {
+                        await this.sleep(k ? 250 : 300);
+                        const s = await this.readStatus();
+                        if (s) for (let i = 1; i < s.length && i < base.length; i++) if (!base[i] && s[i] && lit.indexOf(i) < 0) lit.push(i);
+                    }
+                    lit.sort((a, b) => a - b);
                     await this._fnOn(fn, 0);
                     this.log.info('lamps: function ' + hex([fn]) + ' taken, lit: ' + (lit.join(', ') || 'no output'));
                     if (lit.indexOf(n) >= 0) found.push({ fn, lit });
@@ -412,7 +421,10 @@ class LampHold extends EventEmitter {
                 }
                 return { ok: true, lit: found.lit, req: '2F ' + hex(found.req) };
             } finally {
-                if (found) await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].back(found.t.el)));
+                if (found) {
+                    await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].off(found.t.el)));
+                    await this._ask(0x2F, ctl.concat(LAYOUTS[found.t.layout].back(found.t.el)));
+                }
                 await this._session(false);
             }
         });

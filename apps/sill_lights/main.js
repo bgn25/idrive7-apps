@@ -72,7 +72,7 @@ async function background(bg) {
     }, log, { pollMs: 2000 })).catch((e) => log.warn('sill lights: speed: ' + (e && e.message || e)));
 
     // Lights on in reverse: the selector from the gearbox (stage R) or the selection (R); both, the car sends one
-    const REVERSE_AFTER_MS = 3000;          // still lit this long after R is left (no flicker through R-N-R)
+    const REVERSE_AFTER_MS = 2000;          // still lit this long after R is left (no flicker through R-N-R)
     const isR = (x) => x === 'R' || x === 2;
     const setReverse = (r, from) => {
         if (r === car.reverse) return;
@@ -196,7 +196,7 @@ mgu.run({
                 if (!clean.length) { find.result = 'Only functions that also light other lamps (hazards, headlights) light output ' + n + ': none taken.'; return; }
                 const fs = clean.map((x) => FN_BASE + x.fn);
                 fs.forEach((f) => { if (find.list.indexOf(f) < 0) find.list.push(f); });
-                find.sel = find.list.indexOf(fs[0]);
+                find.sel = candidates().indexOf(fs[0]);
                 find.result = (fs.length > 1 ? 'Functions ' + clean.map((x) => hex([x.fn])).join(', ') + ' light' : nameOf(fs[0]) + ' lights') + ' output ' + n
                     + (dirty ? '. ' + dirty + ' more also light other lamps: left out.' : '.');
             },

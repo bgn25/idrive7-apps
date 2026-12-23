@@ -13,7 +13,7 @@
 const W = 1600, H = 520;
 
 const C = {
-    body: '#2b3036', bodyEdge: '#4a525c', hood: '#262a30', glassDark: '#0d1620', windshield: '#16283a',
+    body: '#3a4049', bodyHi: '#444b55', edge: '#15181c', roof: '#2f353d', glassDark: '#0b1118',
     cabin: '#141414', seat: '#5a4636', seatEdge: '#7a604a', blind: '#bfb5a4', blindLine: '#a59a88',
     glass: '#4f86b866', glassEdge: '#9cc6ea', shine: '#ffffff26', frame: '#8a939e', open: '#2fd27a',
 };
@@ -36,69 +36,136 @@ function buttonLabel(part, pos, moving) {
     return 'Deschide ' + what;
 }
 
-/** The car from above in the box x0..x0+L, centred on cy, Wd wide. u: 0 nose .. 1 tail, s: -1 left .. 1 right. */
+/* ---------- the car from above (an X5 G05 silhouette, nose left), all polygons: GPU-safe (triangulated) ---------- */
+
+/**
+ * The body outline: a superellipse, rounder at the nose than at the tail, with a slight waist and wheel-arch
+ * shoulders. Returns [[x, y]] around the car; u = 0 nose .. 1 tail, s = -1 left .. 1 right (half-widths).
+ */
+function outline(X, Y, inset, n) {
+    const pts = [];
+    n = n || 96;
+    for (let i = 0; i < n; i++) {
+        const th = (i / n) * Math.PI * 2;
+        const c = Math.cos(th), sn = Math.sin(th);
+        const p = c < 0 ? 4.2 : 6.5;                    // nose rounder, tail squarer (an SUV)
+        const ux = Math.sign(c) * Math.pow(Math.abs(c), 2 / p);
+        const uy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / 6);
+        const u = (ux + 1) / 2;
+        // waist between the axles, shoulders over the wheels
+        const prof = 1 - 0.03 * Math.exp(-Math.pow((u - 0.5) / 0.16, 2))
+            + 0.012 * Math.exp(-Math.pow((u - 0.2) / 0.07, 2)) + 0.012 * Math.exp(-Math.pow((u - 0.8) / 0.07, 2));
+        const k = 1 - inset;
+        pts.push([X(0.5 + (u - 0.5) * (1 - inset * 0.55)), Y(uy * prof * k)]);
+    }
+    return pts;
+}
+/** The points of outline() between two angles (radians), for lamps that follow the body's corners. */
+function arcPts(X, Y, inset, a0, a1, steps) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+        const th = a0 + (a1 - a0) * (i / steps);
+        const c = Math.cos(th), sn = Math.sin(th);
+        const p = c < 0 ? 4.2 : 6.5;
+        const ux = Math.sign(c) * Math.pow(Math.abs(c), 2 / p);
+        const uy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / 6);
+        const u = (ux + 1) / 2;
+        pts.push([X(0.5 + (u - 0.5) * (1 - inset * 0.55)), Y(uy * (1 - inset))]);
+    }
+    return pts;
+}
+/** A strip along the body edge between two angles: a lamp. */
+function strip(cv, X, Y, a0, a1, i0, i1, c) {
+    const outer = arcPts(X, Y, i0, a0, a1, 14), inner = arcPts(X, Y, i1, a0, a1, 14).reverse();
+    cv.fill(outer.concat(inner), c);
+}
+/** A rounded box in car units (u0..u1 along, s0..s1 across) as a superellipse polygon. */
+function pill(X, Y, u0, u1, s0, s1, p, taper) {
+    const pts = [], n = 56, cu = (u0 + u1) / 2, cs = (s0 + s1) / 2, hu = (u1 - u0) / 2, hs = (s1 - s0) / 2;
+    for (let i = 0; i < n; i++) {
+        const th = (i / n) * Math.PI * 2, c = Math.cos(th), sn = Math.sin(th);
+        const ux = Math.sign(c) * Math.pow(Math.abs(c), 2 / p), uy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / p);
+        const tp = taper ? 1 - taper * (1 - ux) / 2 : 1;           // narrower toward the front (u0)
+        pts.push([X(cu + ux * hu), Y(cs + uy * hs * tp)]);
+    }
+    return pts;
+}
+
 function drawCar(cv, t, x0, cy, L, Wd, v) {
     const X = (u) => x0 + u * L, Y = (s) => cy + s * Wd / 2;
     const rect = (u0, u1, s0, s1, r, c) => cv.roundRect(X(u0), Y(s0), X(u1) - X(u0), Y(s1) - Y(s0), r, c);
 
-    // shadow, mirrors, body
-    cv.roundRect(X(0.01), Y(-1.04), L * 0.99, Wd * 1.1, Wd * 0.34, '#00000055');
-    cv.quad([[X(0.30), Y(-0.92)], [X(0.355), Y(-0.92)], [X(0.345), Y(-1.13)], [X(0.31), Y(-1.12)]], C.bodyEdge);
-    cv.quad([[X(0.30), Y(0.92)], [X(0.355), Y(0.92)], [X(0.345), Y(1.13)], [X(0.31), Y(1.12)]], C.bodyEdge);
-    cv.roundRect(X(0), Y(-1), L, Wd, Wd * 0.32, C.bodyEdge);
-    cv.roundRect(X(0.004), Y(-0.985), L * 0.992, Wd * 0.985, Wd * 0.31, C.body);
-    // bonnet lines, tailgate
-    cv.line(X(0.05), Y(-0.45), X(0.27), Y(-0.55), 2, '#ffffff14');
-    cv.line(X(0.05), Y(0.45), X(0.27), Y(0.55), 2, '#ffffff14');
-    rect(0.885, 0.975, -0.7, 0.7, 10, C.hood);
-    // headlights / tail lights
-    cv.quad([[X(0.012), Y(-0.78)], [X(0.06), Y(-0.86)], [X(0.065), Y(-0.6)], [X(0.02), Y(-0.55)]], '#cfe6ff99');
-    cv.quad([[X(0.012), Y(0.78)], [X(0.06), Y(0.86)], [X(0.065), Y(0.6)], [X(0.02), Y(0.55)]], '#cfe6ff99');
-    rect(0.975, 0.99, -0.85, -0.45, 3, '#d01c1caa');
-    rect(0.975, 0.99, 0.45, 0.85, 3, '#d01c1caa');
-    // windscreen and rear window
-    cv.quad([[X(0.285), Y(-0.70)], [X(0.385), Y(-0.82)], [X(0.385), Y(0.82)], [X(0.285), Y(0.70)]], C.windshield);
-    cv.line(X(0.30), Y(-0.55), X(0.36), Y(-0.15), 3, C.shine);
-    cv.quad([[X(0.805), Y(-0.80)], [X(0.875), Y(-0.70)], [X(0.875), Y(0.70)], [X(0.805), Y(0.80)]], C.windshield);
-    // roof skin and rails
-    rect(0.385, 0.805, -0.84, 0.84, 6, '#30353c');
-    cv.line(X(0.39), Y(-0.86), X(0.80), Y(-0.86), 4, '#9aa3ad');
-    cv.line(X(0.39), Y(0.86), X(0.80), Y(0.86), 4, '#9aa3ad');
+    // shadow
+    cv.fill(outline((u) => X(u) + 6, (s) => Y(s * 1.04) + 10, 0), '#00000066');
+    // mirrors (behind the body edge)
+    for (const sg of [-1, 1]) {
+        cv.fill([[X(0.3), Y(sg * 0.9)], [X(0.36), Y(sg * 0.92)], [X(0.355), Y(sg * 1.16)], [X(0.325), Y(sg * 1.18)], [X(0.305), Y(sg * 1.12)]], '#00000055');
+        cv.fill([[X(0.305), Y(sg * 0.9)], [X(0.355), Y(sg * 0.92)], [X(0.35), Y(sg * 1.13)], [X(0.325), Y(sg * 1.15)], [X(0.31), Y(sg * 1.1)]], C.edge);
+        cv.fill([[X(0.31), Y(sg * 0.93)], [X(0.35), Y(sg * 0.94)], [X(0.345), Y(sg * 1.1)], [X(0.327), Y(sg * 1.12)], [X(0.315), Y(sg * 1.08)]], C.body);
+    }
+    // body: edge, paint, a lighter crown along the middle
+    cv.fill(outline(X, Y, 0), C.edge);
+    cv.fill(outline(X, Y, 0.025), C.body);
+    // a soft sheen toward the middle: a few faint layers instead of one hard shape
+    cv.fill(outline(X, Y, 0.12), '#ffffff06');
+    cv.fill(outline(X, Y, 0.24), '#ffffff06');
+    cv.fill(outline(X, Y, 0.36), '#ffffff06');
+    // bonnet: two creases and the bonnet's rear edge under the windscreen
+    cv.polyline([[X(0.05), Y(-0.42)], [X(0.16), Y(-0.36)], [X(0.29), Y(-0.33)]], 2, '#ffffff1c');
+    cv.polyline([[X(0.05), Y(0.42)], [X(0.16), Y(0.36)], [X(0.29), Y(0.33)]], 2, '#ffffff1c');
+    // headlights: on the front corners, swept back along the wings; a running-light line inside
+    for (const sg of [-1, 1]) {
+        const P = (pts) => pts.map(([u, q]) => [X(u), Y(sg * q)]);
+        cv.fill(P([[0.014, 0.46], [0.022, 0.66], [0.045, 0.8], [0.085, 0.88], [0.13, 0.9], [0.125, 0.82], [0.08, 0.74], [0.052, 0.6], [0.045, 0.46]]), '#12161c');
+        cv.polyline(P([[0.03, 0.5], [0.04, 0.66], [0.065, 0.78], [0.115, 0.85]]), 3, '#d8ecffdd');
+        cv.polyline(P([[0.02, 0.47], [0.028, 0.66], [0.05, 0.79], [0.09, 0.865]]), 1.5, '#ffffff33');
+    }
+    // tail lights: thin, round the rear corners and in along the tailgate
+    for (const sg of [-1, 1]) {
+        const P = (pts) => pts.map(([u, q]) => [X(u), Y(sg * q)]);
+        cv.fill(P([[0.988, 0.42], [0.984, 0.66], [0.968, 0.8], [0.93, 0.89], [0.895, 0.9], [0.9, 0.84], [0.945, 0.76], [0.962, 0.62], [0.966, 0.42]]), '#5c0a0f');
+        cv.polyline(P([[0.977, 0.44], [0.974, 0.64], [0.958, 0.78], [0.915, 0.86]]), 3, '#ff3a3add');
+    }
 
-    // --- the panoramic roof: opening u 0.405 .. 0.785, s -0.64 .. 0.64 ---
-    const U0 = 0.405, UM = 0.595, U1 = 0.785, S = 0.64;
-    // the cabin under it: seats seen from above
-    rect(U0, U1, -S, S, 4, C.cabin);
+    // glasshouse: windscreen, side windows and rear window around the roof
+    cv.fill(pill(X, Y, 0.3, 0.875, -0.82, 0.82, 4.5, 0.1), C.glassDark);
+    cv.line(X(0.33), Y(-0.5), X(0.375), Y(-0.1), 3, C.shine);
+    // roof
+    cv.fill(pill(X, Y, 0.385, 0.82, -0.72, 0.72, 6, 0.04), C.roof);
+    // roof rails
+    cv.line(X(0.41), Y(-0.67), X(0.795), Y(-0.67), 4, '#aab2bb');
+    cv.line(X(0.41), Y(0.67), X(0.795), Y(0.67), 4, '#aab2bb');
+
+    // --- the panoramic roof: opening u U0 .. U1, s -S .. S ---
+    const U0 = 0.425, UM = 0.6, U1 = 0.785, S = 0.6;
+    rect(U0, U1, -S, S, 6, C.cabin);
     const seat = (u0, u1, s0, s1) => { rect(u0, u1, s0, s1, 10, C.seatEdge); rect(u0 + 0.004, u1 - 0.004, s0 + 0.03, s1 - 0.03, 8, C.seat); };
-    seat(0.445, 0.545, -0.56, -0.12);
-    seat(0.445, 0.545, 0.12, 0.56);
-    seat(0.625, 0.715, -0.58, 0.58);
-    cv.line(X(0.66), Y(-0.2), X(0.66), Y(0.2), 3, '#00000055');
+    seat(0.455, 0.55, -0.52, -0.1);
+    seat(0.455, 0.55, 0.1, 0.52);
+    seat(0.63, 0.73, -0.54, 0.54);
+    cv.line(X(0.665), Y(-0.18), X(0.665), Y(0.18), 3, '#00000055');
 
     // the blind: rolls up toward the rear, so it uncovers from the front edge back
     const b = v.blind === null || v.blind === undefined ? 0 : v.blind;
     const bStart = U0 + b * (U1 - U0);
     if (bStart < U1 - 0.002) {
-        rect(bStart, U1, -S, S, 3, C.blind);
+        rect(bStart, U1, -S, S, 4, C.blind);
         for (let u = bStart + 0.012; u < U1; u += 0.018) cv.line(X(u), Y(-S + 0.02), X(u), Y(S - 0.02), 1, C.blindLine);
-        cv.line(X(bStart), Y(-S), X(bStart), Y(S), 4, '#8d8170');           // the blind's front bow
+        cv.line(X(bStart), Y(-S), X(bStart), Y(S), 4, '#8d8170');
     }
-
     // the fixed rear glass
-    rect(UM + 0.005, U1, -S, S, 4, C.glass);
-    cv.line(X(UM + 0.03), Y(-0.45), X(UM + 0.08), Y(0.1), 3, C.shine);
+    rect(UM + 0.005, U1, -S, S, 5, C.glass);
+    cv.line(X(UM + 0.03), Y(-0.42), X(UM + 0.08), Y(0.1), 3, C.shine);
     // the sliding front glass: slides back over the rear glass as it opens
     const g = v.glass === null || v.glass === undefined ? 0 : v.glass;
     const shift = g * (UM - U0 - 0.01);
     const gu0 = U0 + shift, gu1 = UM + shift;
-    cv.roundRect(X(gu0) + 3, Y(-S) + 5, X(gu1) - X(gu0), Y(S) - Y(-S), 6, '#00000066');   // its shadow
+    cv.roundRect(X(gu0) + 3, Y(-S) + 5, X(gu1) - X(gu0), Y(S) - Y(-S), 6, '#00000066');
     rect(gu0, gu1, -S, S, 6, C.glass);
     cv.strokeRoundRect(X(gu0), Y(-S), X(gu1) - X(gu0), Y(S) - Y(-S), 6, v.tilt ? 3 : 1.5, v.tilt ? C.open : C.glassEdge);
-    cv.line(X(gu0 + 0.025), Y(-0.48), X(gu0 + 0.075), Y(0.12), 3, C.shine);
-    cv.line(X(gu0 + 0.05), Y(-0.5), X(gu0 + 0.09), Y(-0.05), 2, C.shine);
-    // the frame around the opening
-    cv.strokeRoundRect(X(U0) - 3, Y(-S) - 3, X(U1) - X(U0) + 6, Y(S) - Y(-S) + 6, 7, 2, C.frame);
-    // the open gap: a green edge where the glass has left the opening
+    cv.line(X(gu0 + 0.025), Y(-0.45), X(gu0 + 0.075), Y(0.12), 3, C.shine);
+    cv.line(X(gu0 + 0.05), Y(-0.47), X(gu0 + 0.09), Y(-0.05), 2, C.shine);
+    cv.strokeRoundRect(X(U0) - 3, Y(-S) - 3, X(U1) - X(U0) + 6, Y(S) - Y(-S) + 6, 8, 2, C.frame);
     if (g > 0.02) cv.line(X(U0) + 2, Y(-S) + 4, X(U0) + 2, Y(S) - 4, 4, C.open);
 }
 
@@ -112,7 +179,7 @@ function draw(cv, G, t, v, act) {
     act = act || {};
     cv.clear(t.bg);
     const live = v.source === 'car';
-    G.frame(cv, t, ['Trapa'], 0, [live ? { text: 'LIVE', color: t.go || '#2fd27a' } : { text: 'SIM', color: t.warn || '#d29922' }]);
+    G.frame(cv, t, ['Trapa'], 0, live ? [] : [{ text: 'SIMULARE', color: t.warn || '#d29922' }]);
     G.panel(cv, t, 24, G.TOP, W - 48, G.BOTTOM - G.TOP, null);
     const bottom = G.pageBottom(cv) - (cv.own ? G.MARGIN : 0);
     const btnTop = cv.own ? bottom - 56 : bottom;
@@ -137,7 +204,7 @@ function draw(cv, G, t, v, act) {
     }
 
     // the note: what just happened, or what this mode does
-    const note = v.note || (live ? 'Stare citita din masina. Butoanele nu trimit inca nimic.' : 'Simulare: nimic nu e trimis la masina.');
+    const note = v.note || (live ? '' : 'Simulare: nimic nu e trimis la masina.');
     cv.text(note, W / 2, btnTop - 18, 19, v.noteWarn ? (t.warn || '#d29922') : t.dim, { align: 'center', font: 'label', literal: true });
 
     // the two buttons (drawn here where the kit runs the screen; elsewhere the HMI bar has them)

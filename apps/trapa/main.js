@@ -3,8 +3,8 @@
  * Trapa - the panoramic roof of a BMW X5 G05 on the iDrive 7 screen: the car from above, the sliding glass and the
  * roller blind, and two buttons (Trapa, Perdea).
  *
- * Version 0.4: with "Comenzi trapa: Pornite" (off by default) the buttons press the roof switch through the roof module
- * (31 01 A188, ctl.js); everything else below is read only:
+ * Version 1.0: with "Comenzi trapa: Pornite" (the default) the buttons press the roof switch through the roof module
+ * (31 01 A188, ctl.js); everything else below is read only. "Detalii tehnice" shows what is read (off by default).
  *   - "Mod: Simulare" (default): the buttons move a model of the roof with the car's own rules (roof.js).
  *   - "Mod: Stare reala": the picture follows the roof module's own status (FZD 0x56: 22 D196 glass, 22 D1BA
  *     blind, 22 D192 roof switch; decoded in fzd.js), read twice a second while the screen shows, through
@@ -74,7 +74,7 @@ mgu.run({
         const press = (part) => () => {
             if (mode() === 'car') {
                 if (!controlOn()) {
-                    say('Comenzile sunt oprite. Porneste-le din Setari: Comenzi trapa.', true);
+                    say('Comenzile sunt oprite (Setari: Comenzi trapa).', true);
                 } else {
                     run(() => (part === 'glass' ? ctl.glass() : part === 'full' ? ctl.full() : ctl.blind()));
                 }
@@ -96,9 +96,10 @@ mgu.run({
             return {
                 source: 'car', glass: g ? g.open : null, blind: b ? b.open : null, tilt: !!(g && g.tilt),
                 moving: { glass: !!(g && g.moving), blind: !!(b && b.moving) }, glassTo: dir(g), blindTo: dir(b),
-                note: roof.note || (!(g || b) ? 'Se citeste modulul de plafon...'
-                    : controlOn() ? 'Butoanele apasa butonul din plafon prin modulul de plafon.'
-                        : 'Stare reala. Comenzile sunt oprite (Setari: Comenzi trapa).'),
+                // quiet when all is well: a note only for what a press did, or when the roof can't be read
+                note: roof.note || (g && b ? '' : car.err ? car.err
+                    : car.glass && !car.glass.ok ? 'Trapa nu se poate citi: ' + car.glass.why
+                        : 'Se citeste modulul de plafon...'),
                 // the comfort position: one more open press goes to 100%
                 showFull: !!(controlOn() && g && !g.moving && g.comfort),
             };
@@ -110,7 +111,7 @@ mgu.run({
             const v = mode() === 'car' ? carView() : roof.view();
             v.source = mode();
             v.noteWarn = noteWarn;
-            if (mode() === 'car') v.diag = diagLines();
+            if (mode() === 'car' && settings.get('details') === 'on') v.diag = diagLines();
             const t = ctx.theme();
             const cv = ctx.canvas(V.W, V.H) || new Canvas(V.W, V.H);
             V.draw(cv, G, t, v, act);
